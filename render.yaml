@@ -1,0 +1,22 @@
+# Render.com free-tier blueprint — deploy the whole app with one click.
+# Push this repo to GitHub → Render → New → Blueprint → select the repo.
+# Render reads this file automatically (build + start commands + env).
+services:
+  - type: web
+    name: cafe-qr
+    runtime: node
+    plan: free
+    # Build: install both apps and compile the React frontend
+    buildCommand: cd client && npm install && npm run build && cd ../server && npm install
+    # Run: start the Express + Socket.IO server (it serves the built frontend too)
+    startCommand: cd server && npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: PORT
+        value: 3001 # Render overrides this with its own port automatically
+      - key: JWT_SECRET
+        generateValue: true # random secret, no need to invent one
+      - key: PUBLIC_URL
+        sync: false # ← after first deploy, set this to https://cafe-qr.onrender.com
+      - key: NODE_ENV
+        value: production

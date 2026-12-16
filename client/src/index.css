@@ -1,0 +1,35 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html { -webkit-tap-highlight-color: transparent; }
+  body {
+    @apply bg-cafe-50 text-cafe-950 font-sans antialiased dark:bg-[#16110c] dark:text-cafe-100;
+  }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: rgba(124, 74, 33, 0.25); border-radius: 8px; }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(124, 74, 33, 0.45); }
+}
+
+@layer components {
+  .btn-scroll::-webkit-scrollbar { display: none; }
+  .btn-scroll { scrollbar-width: none; }
+  /* Printable invoice */
+  .invoice-print { display: none; }
+  @media print {
+    body * { visibility: hidden !important; }
+    .invoice-print, .invoice-print * { visibility: visible !important; }
+    .invoice-print {
+      display: block !important;
+      position: absolute; inset: 0;
+      background: white; color: black;
+      padding: 24px; font-size: 12px;
+    }
+    .invoice-print table { width: 100%; border-collapse: collapse; }
+    .invoice-print th, .invoice-print td { border-bottom: 1px solid #ddd; padding: 6px 4px; text-align: left; }
+    .invoice-print .right { text-align: right; }
+    @page { margin: 12mm; }
+  }
+}
