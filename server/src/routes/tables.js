@@ -8,7 +8,7 @@ const QRCode = require('qrcode');
 const PDFDocument = require('pdfkit');
 const db = require('../db');
 const { requireAuth, requireRole, audit } = require('../auth');
-const { notify, getSettings, closeSession, refreshTableStatus } = require('../util');
+const { notify, getSettings, closeSession, refreshTableStatus, broadcastOrder } = require('../util');
 
 const router = express.Router();
 const MANAGER = ['owner', 'manager'];
@@ -213,24 +213,60 @@ router.get('/:id/orders', requireAuth, (req, res) => {
   res.json({ table: tableFull(t), current, history });
 });
 
-/** POST /api/tables/:id/reset — close session & free the table (after billing). */
+/** POST /api/tables/:id/reset — close a session, optionally discarding an erroneous unpaid session. */
 router.post('/:id/reset', requireAuth, requireRole(...MANAGER, 'cashier'), (req, res) => {
-  const t = db.prepare('SELECT * FROM tables WHERE id = ?').get(req.params.id);
-  if (!t) return res.status(404).json({ error: 'Table not found' });
-  const session = db.prepare("SELECT * FROM table_sessions WHERE table_id = ? AND status = 'open' ORDER BY id DESC LIMIT 1").get(t.id);
-  if (!session) return res.status(400).json({ error: 'This table has no open session' });
-  const openBill = db.prepare(`
-    SELECT b.id, b.bill_number, b.due FROM bill_orders bo JOIN bills b ON b.id = bo.bill_id
-    JOIN orders o ON o.id = bo.order_id WHERE o.session_id = ? AND b.status IN ('open','partially_paid') LIMIT 1`).get(session.id);
-  if (openBill) return res.status(400).json({ error: `Bill ${openBill.bill_number} is still open (due ₹${openBill.due}) — settle it first` });
-  const activeOrders = db.prepare("SELECT COUNT(*) c FROM orders WHERE session_id = ? AND status NOT IN ('completed','cancelled')").get(session.id).c;
-  if (activeOrders > 0 && !req.body.force) {
-    return res.status(400).json({ error: `${activeOrders} order(s) are still in progress. Complete or cancel them first (or force reset).` });
+  const discard = req.body?.discard_unpaid === true;
+  if (discard && !['super_admin', ...MANAGER].includes(req.user.role)) {
+    return res.status(403).json({ error: 'Only a manager or owner can discard an unpaid session' });
   }
-  closeSession(session.id);
-  audit(req, 'table_reset', t.table_number);
-  notify('table_reset', `Table ${t.table_number} is now available`, 'Session closed', { table_id: t.id });
-  res.json({ message: `Table ${t.table_number} reset and available`, table: tableFull(db.prepare('SELECT * FROM tables WHERE id = ?').get(t.id)) });
+  const fail = (message, status = 400) => { const e = new Error(message); e.status = status; throw e; };
+  let result;
+  try {
+    result = db.transaction(() => {
+      const t = db.prepare('SELECT * FROM tables WHERE id = ?').get(req.params.id);
+      if (!t) fail('Table not found', 404);
+      const sessions = db.prepare("SELECT * FROM table_sessions WHERE table_id = ? AND status = 'open' ORDER BY id DESC").all(t.id);
+      if (sessions.length !== 1) fail(sessions.length ? 'Multiple open sessions found; resolve them before resetting' : 'This table has no open session');
+      const session = sessions[0];
+      if (discard && Number(req.body.session_id) !== session.id) fail('The session has changed. Refresh the table and try again.', 409);
+      const bills = db.prepare(`SELECT DISTINCT b.* FROM bills b
+        LEFT JOIN bill_orders bo ON bo.bill_id = b.id LEFT JOIN orders o ON o.id = bo.order_id
+        WHERE (b.session_id = ? OR o.session_id = ?) AND b.status IN ('open','partially_paid')`).all(session.id, session.id);
+      const activeOrders = db.prepare("SELECT id FROM orders WHERE session_id = ? AND status NOT IN ('completed','cancelled')").all(session.id);
+      if (!discard && bills.length) fail(`Bill ${bills[0].bill_number} is still open (due ₹${bills[0].due}) — settle it first`);
+      if (!discard && activeOrders.length) fail(`${activeOrders.length} order(s) are still in progress. Complete or cancel them first.`);
+      if (discard) {
+        const expectedBills = Array.isArray(req.body.bill_ids) ? req.body.bill_ids.map(Number).sort((a,b) => a-b) : null;
+        const expectedOrders = Array.isArray(req.body.order_ids) ? req.body.order_ids.map(Number).sort((a,b) => a-b) : null;
+        if (!expectedBills || !expectedOrders || JSON.stringify(expectedBills) !== JSON.stringify(bills.map(b => b.id).sort((a,b) => a-b)) ||
+            JSON.stringify(expectedOrders) !== JSON.stringify(activeOrders.map(o => o.id).sort((a,b) => a-b))) {
+          fail('The bills or orders have changed. Refresh the table and try again.', 409);
+        }
+        for (const bill of bills) {
+          if (Number(bill.paid) !== 0 || db.prepare('SELECT 1 FROM payments WHERE bill_id = ? LIMIT 1').get(bill.id)) {
+            fail(`Bill ${bill.bill_number} has payment history. Resolve it in Billing before resetting.`);
+          }
+          if (db.prepare(`SELECT 1 FROM bill_orders bo JOIN orders o ON o.id = bo.order_id
+              WHERE bo.bill_id = ? AND (o.session_id IS NULL OR o.session_id != ?) LIMIT 1`).get(bill.id, session.id)) {
+            fail(`Bill ${bill.bill_number} includes orders from another session. Resolve it in Billing first.`);
+          }
+          db.prepare("UPDATE bills SET status = 'void', updated_at = datetime('now') WHERE id = ?").run(bill.id);
+        }
+        db.prepare("UPDATE orders SET status = 'cancelled', cancelled_reason = ?, updated_at = datetime('now') WHERE session_id = ? AND status NOT IN ('completed','cancelled')")
+          .run('Unpaid session discarded during table reset', session.id);
+      }
+      closeSession(session.id);
+      return { t, session, bills, activeOrders };
+    })();
+  } catch (e) {
+    if (e.status) return res.status(e.status).json({ error: e.message });
+    throw e;
+  }
+  audit(req, discard ? 'table_reset_discard_unpaid' : 'table_reset',
+    `${result.t.table_number}; session ${result.session.id}; voided bills: ${result.bills.map(b => b.bill_number).join(', ') || 'none'}; cancelled orders: ${result.activeOrders.map(o => o.id).join(', ') || 'none'}`);
+  for (const order of result.activeOrders) if (discard) broadcastOrder(order);
+  notify('table_reset', `Table ${result.t.table_number} is now available`, discard ? 'Unpaid session discarded' : 'Session closed', { table_id: result.t.id });
+  res.json({ message: `Table ${result.t.table_number} reset and available`, table: tableFull(db.prepare('SELECT * FROM tables WHERE id = ?').get(result.t.id)) });
 });
 
 /** POST /api/tables/:id/transfer — move the open session to another table. */

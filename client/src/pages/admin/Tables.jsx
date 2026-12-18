@@ -5,7 +5,7 @@ import {
   History, CheckCircle2, XCircle, CalendarPlus,
 } from 'lucide-react';
 import { api, inr, fmtTime, timeAgo, download, getToken } from '../../api';
-import { useToast, useConfirm, useRealtime } from '../../store';
+import { useToast, useConfirm, useRealtime, useAuth } from '../../store';
 import {
   Button, Card, Input, Select, Field, Modal, Badge, Toggle, EmptyState, Spinner,
   PageHeader, Tabs, Drawer, cx, Textarea, StatusBadge, VegMark,
@@ -21,6 +21,7 @@ export default function TablesPage() {
   const toast = useToast();
   const confirm = useConfirm();
   const { events } = useRealtime();
+  const { user } = useAuth();
   const [tab, setTab] = useState('tables');
   const [tables, setTables] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -48,10 +49,24 @@ export default function TablesPage() {
   };
 
   const reset = async (t) => {
-    const ok = await confirm({ title: `Reset Table ${t.table_number}?`, message: 'Closes the current session and frees the table for new guests.', confirmText: 'Reset Table' });
+    const activeOrders = (t.open_orders || []).filter(o => !['completed', 'cancelled'].includes(o.status));
+    const needsDiscard = !!t.open_bill || activeOrders.length > 0;
+    if (needsDiscard && !['super_admin', 'owner', 'manager'].includes(user?.role)) {
+      toast.error('Ask a manager or owner to discard an unpaid session, or settle the bill first.');
+      return;
+    }
+    const ok = await confirm({
+      title: needsDiscard ? `Discard unpaid session for Table ${t.table_number}?` : `Reset Table ${t.table_number}?`,
+      message: needsDiscard
+        ? `Only use this for an erroneous session. This will void ${t.open_bill ? `bill ${t.open_bill.bill_number} (due ${inr(t.open_bill.due)})` : 'any unpaid bill'} and cancel ${activeOrders.length} active order(s), then free the table. Bills with payment history cannot be discarded.`
+        : 'Closes the current session and frees the table for new guests.',
+      confirmText: needsDiscard ? 'Discard & Reset' : 'Reset Table', danger: needsDiscard,
+    });
     if (!ok) return;
-    try { const r = await api.post(`/tables/${t.id}/reset`, {}); toast.success(r.message); load(); }
-    catch (e) { toast.error(e.message); }
+    try {
+      const body = needsDiscard ? { discard_unpaid: true, session_id: t.session?.id, bill_ids: t.open_bill ? [t.open_bill.id] : [], order_ids: activeOrders.map(o => o.id) } : {};
+      const r = await api.post(`/tables/${t.id}/reset`, body); toast.success(r.message); load();
+    } catch (e) { toast.error(e.message); load(); }
   };
 
   const regenerate = async (t) => {
