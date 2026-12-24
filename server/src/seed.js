@@ -27,9 +27,6 @@ if (FORCE) {
 
 const img = (n) => `/uploads/menu/${n}`;
 const rand = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
-const pick = (arr) => arr[rand(0, arr.length - 1)];
-const money = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
-const iso = (d) => d.toISOString();
 
 /* ------------------------------- Settings ------------------------------- */
 db.prepare(`INSERT OR IGNORE INTO settings (id, cafe_name, tagline, address, phone, email,
@@ -203,250 +200,23 @@ db.prepare("INSERT INTO coupons (code, type, value, min_order, max_uses, expires
 db.prepare("INSERT INTO coupons (code, type, value, min_order, max_uses, expires_at) VALUES ('FLAT50', 'flat', 50, 499, 200, '2027-12-31')").run();
 db.prepare("INSERT INTO coupons (code, type, value, min_order, max_uses, expires_at) VALUES ('HUNGRY20', 'percent', 20, 799, 50, '2027-06-30')").run();
 
-/* -------------------------------- Customers -------------------------------- */
-const CUSTOMERS = [
-  ['Rahul Sharma', '9830011111', 'rahul@example.com', 240],
-  ['Priya Verma', '9830022222', 'priya@example.com', 165],
-  ['Amit Ghosh', '9830033333', null, 90],
-  ['Sneha Roy', '9830044444', 'sneha@example.com', 310],
-  ['Arjun Patel', '9830055555', null, 45],
-  ['Neha Singh', '9830066666', 'neha@example.com', 120],
-];
-const customerIds = CUSTOMERS.map(([n, p, e, pts]) =>
-  db.prepare('INSERT INTO customers (name, phone, email, loyalty_points, total_orders, total_spent) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(n, p, e, pts, rand(2, 12), money(rand(800, 9000))).lastInsertRowid);
-
-/* ------------------------- Historical orders (30 days) ------------------------- */
-const waiters = [waiter1Id, waiter2Id, managerId];
-const METHODS = ['cash', 'upi', 'upi', 'upi', 'cash', 'cash', 'card', 'online'];
-let orderSeq = 0, billSeq = 0;
-const nextOrderNo = () => `ORD-${String(++orderSeq).padStart(4, '0')}`;
-const nextBillNo = () => `INV-${String(++billSeq).padStart(4, '0')}`;
-
-function createOrder({ tableId, sessionId, dishList, when, status = 'completed', customerId, waiterId, notes, type = 'dine_in' }) {
-  let subtotal = 0;
-  const items = dishList.map(({ d, qty }) => {
-    const unit = d.disc;
-    const total = money(unit * qty);
-    subtotal = money(subtotal + total);
-    return { d, qty, unit, total };
-  });
-  const happy = Math.random() < 0.15;
-  const discount = happy ? money(subtotal * 0.1) : 0;
-  const taxable = money(subtotal - discount);
-  const tax = money(taxable * 0.05);
-  const service = money(taxable * 0.05);
-  const raw = money(taxable + tax + service);
-  const total = Math.round(raw);
-  const roundOff = money(total - raw);
-  const orderNumber = nextOrderNo();
-  const info = db.prepare(`
-    INSERT INTO orders (order_number, table_id, session_id, type, status, customer_id, customer_name,
-      waiter_id, subtotal, discount, tax, service_charge, total, happy_hour_applied, notes, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .run(orderNumber, tableId, sessionId, type, status, customerId || null,
-      customerId ? (CUSTOMERS[customerIds.indexOf(customerId)] || [])[0] : null,
-      waiterId || null, subtotal, discount, tax, service, total, happy ? 1 : 0,
-      notes || null, iso(when), iso(when));
-  const orderId = info.lastInsertRowid;
-  const ins = db.prepare(`
-    INSERT INTO order_items (order_id, dish_id, dish_name, dish_image, food_type, unit_price, qty, total, notes, addons, size)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, '[]', NULL)`);
-  for (const it of items) {
-    ins.run(orderId, it.d.id, it.d.name, img(DISHES[dishIds.indexOf(it.d)][7]), it.d.foodType, it.unit, it.qty, it.total);
-  }
-  return { id: orderId, orderNumber, subtotal, discount, tax, service, total, roundOff, when, tableId, customerId, waiterId, status };
-}
-
-function createPaidBill(orderList, when, { method, voided = false } = {}) {
-  const billNumber = nextBillNo();
-  const subtotal = money(orderList.reduce((s, o) => s + o.subtotal, 0));
-  const discount = money(orderList.reduce((s, o) => s + o.discount, 0));
-  const taxable = money(subtotal - discount);
-  const tax = money(taxable * 0.05);
-  const service = money(taxable * 0.05);
-  const raw = money(taxable + tax + service);
-  const total = Math.round(raw);
-  const roundOff = money(total - raw);
-  const info = db.prepare(`INSERT INTO bills (bill_number, table_id, session_id, status, subtotal, discount, tax_percent, tax,
-    service_charge, round_off, total, paid, due, created_at, updated_at, closed_at)
-    VALUES (?, ?, NULL, 'paid', ?, ?, 5, ?, ?, ?, ?, ?, 0, ?, ?, ?)`)
-    .run(billNumber, orderList[0].tableId, subtotal, discount, tax, service, roundOff, total, total, iso(when), iso(when), iso(when));
-  const billId = info.lastInsertRowid;
-  for (const o of orderList) {
-    db.prepare('INSERT INTO bill_orders (bill_id, order_id) VALUES (?, ?)').run(billId, o.id);
-    db.prepare("UPDATE orders SET status = 'completed' WHERE id = ?").run(o.id);
-  }
-  const m = method || pick(METHODS);
-  db.prepare("INSERT INTO payments (bill_id, amount, method, status, reference, created_at) VALUES (?, ?, ?, 'success', ?, ?)")
-    .run(billId, total, m, m === 'upi' ? `UPI${Date.now().toString().slice(-8)}` : m === 'card' ? `CARD****${rand(1000, 9999)}` : null, iso(when));
-  return billId;
-}
-
-const daysBack = 30;
-for (let d = daysBack; d >= 1; d--) {
-  const day = new Date(); day.setDate(day.getDate() - d);
-  const weekend = [0, 6].includes(day.getDay());
-  const nOrders = weekend ? rand(7, 13) : rand(3, 8);
-  for (let i = 0; i < nOrders; i++) {
-    const when = new Date(day);
-    when.setHours(rand(9, 21), rand(0, 59), 0, 0);
-    const tableId = pick(tableIds);
-    const nDishes = rand(1, 4);
-    const dishList = [];
-    for (let k = 0; k < nDishes; k++) {
-      const d = pick(dishIds.filter(x => x.cat !== 'Special Items' || Math.random() < 0.3));
-      if (!dishList.find(x => x.d.id === d.id)) dishList.push({ d, qty: rand(1, 3) });
-    }
-    const useCustomer = Math.random() < 0.5;
-    const order = createOrder({
-      tableId, sessionId: null, dishList, when, status: 'completed',
-      customerId: useCustomer ? pick(customerIds) : null,
-      waiterId: pick(waiters),
-      type: Math.random() < 0.12 ? (Math.random() < 0.5 ? 'takeaway' : 'delivery') : 'dine_in',
-    });
-    createPaidBill([order], new Date(when.getTime() + rand(25, 70) * 60000), {});
-  }
-}
-
-/* ------------------------------ Today's live data ------------------------------ */
+/* ----------------------- Demo customers, orders & bills ---------------------- */
+/* Generated by src/demoData.js — the exact dataset the "Reset demo data"      */
+/* admin action regenerates, so the seed and the reset button stay in sync.     */
 const nowDate = new Date();
-function todayAt(h, m) { const d = new Date(); d.setHours(h, m, rand(0, 50), 0); return d; }
-
-// A few completed orders earlier today
-{
-  const startH = Math.max(0, nowDate.getHours() - 7);
-  const endH = Math.max(startH + 1, nowDate.getHours());
-  for (let i = 0; i < 6; i++) {
-    const when = todayAt(rand(startH, endH), rand(0, 59));
-    if (when > nowDate) continue;
-  const tableId = pick(tableIds);
-  const dishList = [];
-  for (let k = 0; k < rand(1, 3); k++) {
-    const d = pick(dishIds);
-    if (!dishList.find(x => x.d.id === d.id)) dishList.push({ d, qty: rand(1, 2) });
-  }
-  const order = createOrder({
-    tableId, sessionId: null, dishList, when, status: 'completed',
-    customerId: Math.random() < 0.6 ? pick(customerIds) : null, waiterId: pick(waiters),
-  });
-  createPaidBill([order], new Date(when.getTime() + rand(20, 50) * 60000), {});
-  }
-}
-
-// Live occupied sessions
-function openSession(tableId) {
-  const id = db.prepare("INSERT INTO table_sessions (table_id) VALUES (?)").run(tableId).lastInsertRowid;
-  db.prepare("UPDATE tables SET status = 'occupied' WHERE id = ?").run(tableId);
-  return id;
-}
-const dish = (n) => dishByName[n];
-
-// Table T3 — brand new order (status: new) → shows up on KDS immediately
-const s3 = openSession(tableIds[2]);
-const oNew = createOrder({
-  tableId: tableIds[2], sessionId: s3, when: new Date(nowDate.getTime() - 2 * 60000), status: 'new',
-  dishList: [{ d: dish('Margherita Pizza'), qty: 1 }, { d: dish('Cappuccino'), qty: 2 }],
-  notes: 'Please serve fast, table is in a hurry.',
+const { generateDemoData } = require('./demoData');
+const demoSummary = generateDemoData({
+  dishes: dishIds.map((d, i) => ({ ...d, image: img(DISHES[i][7]) })),
+  tables: tableIds.map((id, i) => ({ id, table_number: `T${i + 1}` })),
+  waiters: [waiter1Id, waiter2Id, managerId],
 });
-db.prepare('UPDATE orders SET customer_name = ?, customer_phone = ? WHERE id = ?').run('Walk-in Guest', '9830077777', oNew.id);
-
-// Table T5 — preparing
-const s5 = openSession(tableIds[4]);
-const oPrep = createOrder({
-  tableId: tableIds[4], sessionId: s5, when: new Date(nowDate.getTime() - 8 * 60000), status: 'preparing',
-  dishList: [{ d: dish('Butter Chicken'), qty: 1 }, { d: dish('Veg Hakka Noodles'), qty: 1 }, { d: dish('Cold Coffee Frappe'), qty: 1 }],
-  waiterId: waiter1Id, customerId: customerIds[0],
-});
-// Table T7 — ready to serve
-const s7 = openSession(tableIds[6]);
-const oReady = createOrder({
-  tableId: tableIds[6], sessionId: s7, when: new Date(nowDate.getTime() - 18 * 60000), status: 'ready',
-  dishList: [{ d: dish('Crispy Chicken Burger'), qty: 2 }, { d: dish('Classic Cheese Burger'), qty: 1 }],
-  waiterId: waiter2Id,
-});
-// Table T2 — open bill (2 orders, one already accepted) + an unpaid bill
-const s2 = openSession(tableIds[1]);
-const oA = createOrder({
-  tableId: tableIds[1], sessionId: s2, when: new Date(nowDate.getTime() - 25 * 60000), status: 'served',
-  dishList: [{ d: dish('Paneer Tikka Platter'), qty: 1 }, { d: dish('Chicken Spring Rolls'), qty: 1 }],
-  waiterId: waiter1Id, customerId: customerIds[3],
-});
-const oB = createOrder({
-  tableId: tableIds[1], sessionId: s2, when: new Date(nowDate.getTime() - 12 * 60000), status: 'served',
-  dishList: [{ d: dish('Farmhouse Pizza'), qty: 1 }, { d: dish('Classic Latte'), qty: 2 }],
-  waiterId: waiter1Id,
-});
-// Create the open bill for T2 (unpaid — great for billing demo)
-{
-  const billNumber = nextBillNo();
-  const subtotal = money(oA.subtotal + oB.subtotal);
-  const discount = money(oA.discount + oB.discount);
-  const taxable = money(subtotal - discount);
-  const tax = money(taxable * 0.05);
-  const service = money(taxable * 0.05);
-  const raw = money(taxable + tax + service);
-  const total = Math.round(raw);
-  const info = db.prepare(`INSERT INTO bills (bill_number, table_id, session_id, status, subtotal, discount, tax_percent, tax,
-    service_charge, round_off, total, paid, due, created_at) VALUES (?, ?, ?, 'open', ?, ?, 5, ?, ?, ?, ?, 0, ?, datetime('now', '-6 minutes'))`)
-    .run(billNumber, tableIds[1], s2, subtotal, discount, tax, service, money(total - raw), total, total);
-  db.prepare('INSERT INTO bill_orders (bill_id, order_id) VALUES (?, ?)').run(info.lastInsertRowid, oA.id);
-  db.prepare('INSERT INTO bill_orders (bill_id, order_id) VALUES (?, ?)').run(info.lastInsertRowid, oB.id);
-}
-
-/* -------------------------------- Feedback -------------------------------- */
-const feedbackRows = [
-  [customerIds[0], 5, 'Butter chicken was outstanding and the service was quick!'],
-  [customerIds[1], 4, 'Lovely coffee, cozy corner seats. Will come again.'],
-  [customerIds[3], 4, 'Pizza was wood-fired perfection. Slight wait though.'],
-  [customerIds[2], 3, 'Noodles were a bit oily, everything else was great.'],
-  [customerIds[4], 5, 'Best brownie in the city, no contest.'],
-];
-for (const [cid, rating, comment] of feedbackRows) {
-  const fbStart = Math.max(0, nowDate.getHours() - 8);
-  const when = todayAt(rand(fbStart, Math.max(fbStart + 1, nowDate.getHours())), rand(0, 59));
-  if (when > nowDate) continue;
-  db.prepare('INSERT INTO feedback (order_id, customer_id, table_id, rating, comment, created_at) VALUES ((SELECT id FROM orders WHERE customer_id = ? ORDER BY id DESC LIMIT 1), ?, (SELECT table_id FROM orders WHERE customer_id = ? ORDER BY id DESC LIMIT 1), ?, ?, ?)')
-    .run(cid, cid, cid, rating, comment, iso(when));
-}
-// ensure at least a couple of reviews exist even if the random window skipped
-const fbCount = db.prepare('SELECT COUNT(*) c FROM feedback').get().c;
-if (fbCount < 3) {
-  for (let i = 0; i < 3; i++) {
-    db.prepare('INSERT INTO feedback (customer_id, table_id, rating, comment) VALUES (?, ?, ?, ?)')
-      .run(customerIds[i], tableIds[i], 4 + (i % 2), ['Great food!', 'Loved the ambience.', 'Quick service, tasty food.'][i]);
-  }
-}
-
-/* ------------------------------ Notifications ------------------------------ */
-db.prepare("INSERT INTO notifications (type, title, message, data) VALUES ('low_stock', 'Low stock: Dark Chocolate', '1.6 kg remaining (min 2 kg)', '{\"ingredient_id\":16}')").run();
-db.prepare("INSERT INTO notifications (type, title, message, data) VALUES ('bill_request', 'Bill requested · Table T9', 'Customer is ready to pay', NULL)").run();
-db.prepare("INSERT INTO notifications (type, title, message, data) VALUES ('waiter_request', 'Waiter requested · Table T4', 'Customer needs assistance', NULL)").run();
-db.prepare("INSERT INTO notifications (type, title, message, data) VALUES ('payment_completed', 'Payment received · INV-0001', '₹847.00 via UPI', NULL)").run();
-
-/* ------------------------------ Reservations ------------------------------ */
-{
-  const tonight = new Date(); tonight.setHours(19, 30, 0, 0);
-  const tomorrow = new Date(); tomorrow.setDate(tomorrow.getDate() + 1); tomorrow.setHours(13, 0, 0, 0);
-  db.prepare("INSERT INTO reservations (customer_name, phone, party_size, reserved_for, table_id, status, notes) VALUES ('Kabir Malhotra', '9830088888', 4, ?, ?, 'confirmed', 'Window seat preferred')")
-    .run(iso(tonight), tableIds[5]);
-  db.prepare("INSERT INTO reservations (customer_name, phone, party_size, reserved_for, table_id, status) VALUES ('Office Lunch Gang', '9830099999', 6, ?, ?, 'confirmed')")
-    .run(iso(tomorrow), tableIds[7]);
-}
+console.log('Demo data generated:', JSON.stringify(demoSummary));
 
 /* -------------------------------- Attendance -------------------------------- */
 for (const uid of [ownerId, managerId, waiter1Id, waiter2Id, kitchenId, cashierId]) {
   const h = rand(8, 10);
   db.prepare("INSERT INTO attendance (user_id, check_in, day) VALUES (?, datetime('now', ?), date('now'))")
     .run(uid, `-${Math.max(0, nowDate.getHours() - h)} hours`);
-}
-
-/* -------------------------------- Sync counters -------------------------------- */
-{
-  const maxOrder = db.prepare("SELECT COALESCE(MAX(CAST(SUBSTR(order_number, 5) AS INTEGER)), 0) m FROM orders").get().m;
-  const maxBill = db.prepare("SELECT COALESCE(MAX(CAST(SUBSTR(bill_number, 5) AS INTEGER)), 0) m FROM bills").get().m;
-  db.prepare("INSERT INTO counters (name, value) VALUES ('order', ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value").run(maxOrder);
-  db.prepare("INSERT INTO counters (name, value) VALUES ('bill', ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value").run(maxBill);
 }
 
 /* -------------------------------- Summary -------------------------------- */

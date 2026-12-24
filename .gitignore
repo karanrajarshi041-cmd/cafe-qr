@@ -1,0 +1,9 @@
+node_modules/
+*.log
+.env
+.DS_Store
+
+# SQLite write-ahead-log / shared-memory sidecars (cafe.db itself is tracked)
+server/data/*.db-wal
+server/data/*.db-shm
+server/data/*.db-journal

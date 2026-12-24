@@ -29,6 +29,7 @@ operation — kitchen display, billing, inventory, staff, reports — from one d
 | 14 | **Security** — bcrypt password hashing, JWT, RBAC middleware, server-side validation, parameterised SQL (no injection), upload filters, audit log, session handling, backup/restore | `server/src/auth.js` + route guards |
 | 15 | **Premium** — multi-branch CRUD, EN/HI languages, logo & brand colours, custom QR colours, WhatsApp link, loyalty, happy hour, scheduled menu windows, reservations, table transfer, dine-in/takeaway/delivery | Settings / Tables / Menu pages |
 | 18 | **Dish Management Panel** — full add/edit/delete with confirmation, one-click availability, search + 5 filters, bulk delete/availability/category, recipe editor, **live QR-menu sync (no QR regeneration)** | `pages/admin/Dishes.jsx` |
+| 19 | **Reset demo data** — one-click wipe & regeneration of demo orders, bills, payments, feedback and customer profiles (30-day history + live tables), keeping menu/staff/settings | Settings → System · `POST /api/system/reset-demo` |
 
 ---
 
@@ -165,6 +166,11 @@ Copy `.env.example` → `server/.env`:
   adapt `server/src/db.js` (the SQL used across routes is otherwise standard).
 * **Backup / restore** — Settings → System: download the live `.db` file, or restore a
   backup (Super Admin only; validated and hot-swapped at runtime).
+* **Reset demo data** — Settings → System → *Demo Data* (Owner / Super Admin):
+  deletes every order, bill, payment, review, notification and customer profile, frees
+  all tables, then regenerates a fresh 30-day demo history on top of your current menu,
+  tables and staff. Menu, staff, inventory, reservations and settings are kept.
+  API: `POST /api/system/reset-demo`.
 
 ---
 
@@ -191,7 +197,7 @@ customers   CRUD + /stats /feedback  ·  /coupons CRUD + /validate
 reports     /sales /items /categories /payments /gst /discounts /cancelled
             /inventory /staff /feedback  ·  /export?type=…&format=xlsx|pdf
 notifications  GET /  GET /count  PATCH /:id/read  POST /read-all
-settings    GET|PUT /  POST /logo  /branches…  /system/info|backup|restore
+settings    GET|PUT /  POST /logo  /branches…  /system/info|backup|restore|reset-demo
 dashboard   GET /api/dashboard
 ```
 

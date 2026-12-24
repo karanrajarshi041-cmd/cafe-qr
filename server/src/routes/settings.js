@@ -8,7 +8,8 @@ const fs = require('fs');
 const multer = require('multer');
 const db = require('../db');
 const { requireAuth, requireRole, audit } = require('../auth');
-const { getSettings, notify } = require('../util');
+const { getSettings, notify, getIO } = require('../util');
+const { resetDemoData } = require('../demoData');
 
 const router = express.Router();
 const OWNER = ['owner', 'super_admin'];
@@ -174,6 +175,31 @@ router.post('/system/restore', requireAuth, requireRole('super_admin'), (req, re
       res.status(500).json({ error: 'Restore failed: ' + e.message });
     }
   });
+});
+
+/** POST /api/system/reset-demo — wipe & regenerate demo orders/customers (owner+).
+ *  Clears every order, bill, payment, review, notification and customer profile,
+ *  frees all tables, then regenerates a fresh 30-day demo history using the
+ *  current menu, tables and staff. Menu, staff, inventory and settings are kept. */
+router.post('/system/reset-demo', requireAuth, requireRole(...OWNER), (req, res) => {
+  try {
+    const summary = resetDemoData();
+    audit(req, 'demo_reset', `Demo data regenerated (${summary.orders} orders, ${summary.customers} customers)`);
+    notify('system', 'Demo data reset', `${req.user.name} regenerated the demo orders & customers`, null);
+    const io = getIO();
+    if (io) {
+      io.to('staff').emit('orders:changed');
+      io.to('staff').emit('demo:reset', summary);
+    }
+    res.json({
+      message: `Demo data reset — ${summary.orders} orders and ${summary.customers} customers regenerated`,
+      summary,
+    });
+  } catch (e) {
+    // Pre-flight problems (no dishes / no tables) come with a readable message
+    const badInput = /^Add at least one/.test(e.message || '');
+    res.status(badInput ? 400 : 500).json({ error: badInput ? e.message : 'Reset failed: ' + e.message });
+  }
 });
 
 const os = require('os');
