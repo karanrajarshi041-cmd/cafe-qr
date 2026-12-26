@@ -14,6 +14,37 @@ const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
 const DB_FILE = process.env.DB_FILE || path.join(DATA_DIR, 'cafe.db');
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
+/**
+ * First boot on a fresh (empty) persistent volume: copy the committed seed
+ * database so the café starts with its admin/menu/tables instead of an empty,
+ * schema-only file. On every later boot the existing file is left untouched,
+ * so restarts/redeploys preserve all live data. No-op when DATA_DIR is the
+ * default in-repo directory (the seed *is* DB_FILE there).
+ */
+function ensureDatabaseFile() {
+  try {
+    if (fs.existsSync(DB_FILE) && fs.statSync(DB_FILE).size > 0) return;
+  } catch (_) { /* fall through and try to seed */ }
+  const candidates = [
+    process.env.SEED_DB_FILE,
+    path.join(__dirname, '..', 'data', 'cafe.db'),
+  ].filter(Boolean);
+  for (const candidate of candidates) {
+    const seedPath = path.resolve(candidate);
+    if (seedPath === path.resolve(DB_FILE)) continue;
+    try {
+      if (fs.existsSync(seedPath) && fs.statSync(seedPath).size > 0) {
+        fs.copyFileSync(seedPath, DB_FILE);
+        console.log(`[db] Seeded new database at ${DB_FILE} from ${seedPath}`);
+        return;
+      }
+    } catch (err) {
+      console.error(`[db] Could not seed database from ${seedPath}:`, err.message);
+    }
+  }
+}
+ensureDatabaseFile();
+
 let db = new DatabaseSync(DB_FILE);
 function applyPragmas() {
   db.exec('PRAGMA journal_mode = WAL');
@@ -400,9 +431,16 @@ function restoreDatabase(tmpFile) {
   db.exec(SCHEMA);
 }
 
+/** Flush the WAL into the main database file and close the connection. */
+function closeDatabase() {
+  try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); } catch (_) { /* ignore */ }
+  try { db.close(); } catch (_) { /* ignore */ }
+}
+
 module.exports = dbProxy;
 module.exports.nextNumber = nextNumber;
 module.exports.now = now;
 module.exports.round2 = round2;
 module.exports.DB_FILE = DB_FILE;
 module.exports.restoreDatabase = restoreDatabase;
+module.exports.closeDatabase = closeDatabase;

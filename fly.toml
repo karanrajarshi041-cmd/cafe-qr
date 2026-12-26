@@ -5,6 +5,15 @@
 # The app reads process.env.PORT, so we pin internal_port to 3001 and let Fly
 # set PORT at runtime. The Dockerfile installs Node 22 and launches the server
 # with --experimental-sqlite (needed by Node's built-in node:sqlite).
+#
+# ---------------------------------------------------------------------------
+# ONE-TIME SETUP — persistent volume (required once, before first deploy):
+#   fly volumes create cafe_data --size 1 -r iad
+# The volume is mounted at /data and holds the SQLite database + uploads, so
+# data survives restarts and redeploys instead of resetting to the seed DB.
+# On first boot against an empty volume the server copies the committed seed
+# database (see ensureDatabaseFile in server/src/db.js).
+# ---------------------------------------------------------------------------
 app = "cafe-qr"
 primary_region = "iad"
 
@@ -14,15 +23,33 @@ primary_region = "iad"
 [env]
   NODE_ENV = "production"
   PORT = "3001"
+  # Persist database + uploads on the Fly volume (see [mounts] below).
+  DATA_DIR = "/data"
+  UPLOAD_DIR = "/data/uploads"
 
 [http_service]
   internal_port = 3001
   force_https = true
-  auto_stop_machines = true
+  # Keep the machine awake: never auto-stop, always keep 1 running. This
+  # prevents the "site is down / takes a minute to load" cold-start after
+  # idle periods. (SQLite needs a single-writer machine anyway.)
+  auto_stop_machines = false
   auto_start_machines = true
-  min_machines_running = 0
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "15s"
+    method = "GET"
+    path = "/api/health"
+
+# Persistent disk for the database + uploaded images.
+[mounts]
+  source = "cafe_data"
+  destination = "/data"
 
 [[vm]]
   cpu_kind = "shared"
   cpus = 1
-  memory_mb = 256
+  memory_mb = 512

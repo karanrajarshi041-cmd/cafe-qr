@@ -246,6 +246,15 @@ curl -s -X POST localhost:3001/api/auth/login \
 
 ## Deployment notes
 
+**Fly.io (Docker):** the machine is pinned awake (`min_machines_running = 1`, no auto-stop) and a **persistent volume holds the database + uploads**, so restarts/redeploys no longer reset data or cause cold-start downtime. One-time setup before the first deploy:
+
+```bash
+fly volumes create cafe_data --size 1 -r iad   # matches [mounts] in fly.toml (/data)
+fly deploy
+```
+
+On first boot against the empty volume the server copies the committed seed database (`server/data/cafe.db`) automatically; after that, your live data persists. The server also shuts down gracefully on `SIGTERM` (drains connections, checkpoints the SQLite WAL). Note: Render's *free* tier still spins down and has an ephemeral filesystem — use a paid instance + persistent disk there, or Fly as configured above.
+
 1. `npm run build` in `client/`, then run `server/` with `npm start` (or PM2/forever).
 2. Set `PUBLIC_URL=https://your-domain` **before** printing QR codes so they encode
    the public origin.

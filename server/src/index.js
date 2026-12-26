@@ -126,6 +126,31 @@ if (require.main === module) {
     console.log(`  → Database:   ${db.DB_FILE}`);
     console.log(`  → Default login: ${process.env.SEED_ADMIN_EMAIL || 'admin@aromacafe.com'} / ${process.env.SEED_ADMIN_PASSWORD || 'admin123'}\n`);
   });
+
+  // Graceful shutdown: Fly/Render send SIGTERM on stop/redeploy. Node runs as
+  // PID 1 in the container, so a handler is also what makes the signal get
+  // delivered at all. Drain HTTP + Socket.IO, checkpoint the SQLite WAL into
+  // the main DB file, then exit — so a restart never loses/corrupts data.
+  let shuttingDown = false;
+  const shutdown = (signal) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`\n[shutdown] Received ${signal}, draining connections...`);
+    const force = setTimeout(() => {
+      console.error('[shutdown] Timed out, forcing exit');
+      process.exit(1);
+    }, 10000);
+    try { io.disconnectSockets(true); } catch (_) { /* ignore */ }
+    server.close((err) => {
+      clearTimeout(force);
+      if (err) console.error('[shutdown] HTTP server close error:', err.message);
+      try { db.closeDatabase(); } catch (_) { /* ignore */ }
+      console.log('[shutdown] Complete');
+      process.exit(0);
+    });
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
 }
 
 module.exports = { app, server, io };
