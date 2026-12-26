@@ -5,15 +5,21 @@
  */
 const path = require('path');
 const fs = require('fs');
-const Database = require('better-sqlite3');
+// Node's built-in SQLite (stable in Node 22.5+ behind --experimental-sqlite).
+// Replaces better-sqlite3 so deploys need NO native compilation / network
+// fetch at install time — the usual cause of failed container builds.
+const { DatabaseSync } = require('node:sqlite');
 
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
 const DB_FILE = process.env.DB_FILE || path.join(DATA_DIR, 'cafe.db');
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
-let db = new Database(DB_FILE);
-db.pragma('journal_mode = WAL');
-db.pragma('foreign_keys = ON');
+let db = new DatabaseSync(DB_FILE);
+function applyPragmas() {
+  db.exec('PRAGMA journal_mode = WAL');
+  db.exec('PRAGMA foreign_keys = ON');
+}
+applyPragmas();
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS settings (
@@ -341,13 +347,47 @@ function now() { return new Date().toISOString(); }
 function round2(n) { return Math.round((Number(n) + Number.EPSILON) * 100) / 100; }
 
 /** Proxy so routes always hit the current connection (allows runtime restore). */
-const dbProxy = new Proxy({}, {
+// node:sqlite rejects `undefined` bind parameters, whereas better-sqlite3
+// silently coerced them to NULL. Wrap every statement so callers keep passing
+// undefined and it maps to NULL (matching the previous behaviour).
+function wrapStatement(stmt) {
+  const sanitize = (args) => args.map((a) => (a === undefined ? null : a));
+  return new Proxy(stmt, {
+    get(t, prop) {
+      const val = t[prop];
+      if (typeof val === 'function' && (prop === 'run' || prop === 'get' || prop === 'all' || prop === 'iterate')) {
+        return (...args) => val.apply(t, sanitize(args));
+      }
+      return val;
+    },
+  });
+}
+
+const target = {};
+const dbProxy = new Proxy(target, {
   get(t, prop) {
     if (prop in t) return t[prop];
     const val = db[prop];
-    return typeof val === 'function' ? val.bind(db) : val;
+    if (typeof val !== 'function') return val;
+    if (prop === 'prepare') return (...args) => wrapStatement(val.apply(db, args));
+    return val.bind(db);
   }
 });
+
+// node:sqlite has no pragma()/transaction() helpers (better-sqlite3 did).
+// Provide tiny compatibility shims so the rest of the codebase is unchanged.
+target.pragma = (name) => db.exec(`PRAGMA ${name}`);
+target.transaction = (fn) => (...args) => {
+  db.exec('BEGIN');
+  try {
+    const result = fn(...args);
+    db.exec('COMMIT');
+    return result;
+  } catch (err) {
+    try { db.exec('ROLLBACK'); } catch (_) { /* ignore */ }
+    throw err;
+  }
+};
 
 /** Replace the database file at runtime (used by /api/system/restore). */
 function restoreDatabase(tmpFile) {
@@ -355,9 +395,8 @@ function restoreDatabase(tmpFile) {
   fs.copyFileSync(tmpFile, DB_FILE);
   try { fs.unlinkSync(DB_FILE + '-wal'); } catch (_) {}
   try { fs.unlinkSync(DB_FILE + '-shm'); } catch (_) {}
-  db = new Database(DB_FILE);
-  db.pragma('journal_mode = WAL');
-  db.pragma('foreign_keys = ON');
+  db = new DatabaseSync(DB_FILE);
+  applyPragmas();
   db.exec(SCHEMA);
 }
 

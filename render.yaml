@@ -6,7 +6,11 @@ services:
     name: cafe-qr
     runtime: node
     plan: free
-    # Build: install both apps and compile the React frontend
+    # Pin Node 22 — the server uses Node's built-in `node:sqlite`, which needs
+    # the --experimental-sqlite flag that exists on Node 22.x.
+    nodeVersion: "22"
+    # Build: install both apps and compile the React frontend.
+    # The server has NO native dependencies now, so `npm install` is pure JS.
     buildCommand: cd client && npm install && npm run build && cd ../server && npm install
     # Run: start the Express + Socket.IO server (it serves the built frontend too)
     startCommand: cd server && npm start
