@@ -1,0 +1,16 @@
+node_modules
+**/node_modules
+.git
+.gitignore
+npm-debug.log
+*.log
+.env
+.env.*
+
+# Built artifacts are produced inside the image
+client/dist
+
+# SQLite sidecar files (cafe.db itself is committed and copied explicitly)
+server/data/*.db-wal
+server/data/*.db-shm
+server/data/*.db-journal

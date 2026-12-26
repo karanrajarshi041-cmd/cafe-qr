@@ -160,8 +160,8 @@ router.post('/system/restore', requireAuth, requireRole('super_admin'), (req, re
     if (err) return res.status(400).json({ error: err.message });
     if (!req.file) return res.status(400).json({ error: 'Upload a .db backup file' });
     try {
-      const Database = require('better-sqlite3');
-      const check = new Database(req.file.path, { readonly: true, fileMustExist: true });
+      const { DatabaseSync } = require('node:sqlite');
+      const check = new DatabaseSync(req.file.path, { readOnly: true, create: false });
       const ok = check.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='orders'").get();
       check.close();
       if (!ok) { fs.unlinkSync(req.file.path); return res.status(400).json({ error: 'Not a valid cafe database backup' }); }

@@ -1,0 +1,28 @@
+# Fly.io deployment for Cafe QR
+#   fly launch   (first time, or just `fly deploy` if already configured)
+#   fly deploy
+#
+# The app reads process.env.PORT, so we pin internal_port to 3001 and let Fly
+# set PORT at runtime. The Dockerfile installs Node 22 and launches the server
+# with --experimental-sqlite (needed by Node's built-in node:sqlite).
+app = "cafe-qr"
+primary_region = "iad"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  NODE_ENV = "production"
+  PORT = "3001"
+
+[http_service]
+  internal_port = 3001
+  force_https = true
+  auto_stop_machines = true
+  auto_start_machines = true
+  min_machines_running = 0
+
+[[vm]]
+  cpu_kind = "shared"
+  cpus = 1
+  memory_mb = 256
