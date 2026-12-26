@@ -34,6 +34,12 @@ COPY server/uploads ./server/uploads
 # Built frontend (the server serves client/dist)
 COPY --from=build /build/client/dist ./client/dist
 
+# Persistent-volume mount point (Fly mounts `cafe_data` here; see fly.toml).
+# DATA_DIR=/data and UPLOAD_DIR=/data/uploads come from fly.toml [env], so the
+# database and uploads survive restarts/redeploys. On first boot against an
+# empty volume, db.js copies the seed DB from /app/server/data/cafe.db.
+RUN mkdir -p /data/uploads
+
 WORKDIR /app/server
 EXPOSE 3001
 # --experimental-sqlite is required for node:sqlite on Node 22
