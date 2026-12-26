@@ -2,37 +2,36 @@
 
 # ---------------------------------------------------------------------------
 # Cafe QR — container build
-# The backend now uses Node's built-in `node:sqlite` (no native modules), so
-# there is nothing to compile at install time: pure-JS `npm ci` only.
+# The backend uses Node's built-in `node:sqlite` (no native modules), so there
+# is nothing to compile at install time: pure-JS `npm ci` only.
+#
+# IMPORTANT: `server/node_modules` is gitignored, so it is NOT part of the
+# build context. The runtime stage installs dependencies itself from the
+# committed package-lock.json (never `COPY server/node_modules`, which would
+# fail because that directory does not exist in the repo / build context).
 # ---------------------------------------------------------------------------
 
-# ---- Build stage ----
+# ---- Build stage: compile the React frontend ----
 FROM node:22-bookworm AS build
 WORKDIR /build
-
-# Frontend: install deps and build static assets
 COPY client ./client
 RUN cd client && npm ci && npm run build
-
-# Backend: install pure-JS deps (no better-sqlite3 / node-gyp)
-COPY server/package.json server/package-lock.json ./server/
-RUN cd server && npm ci --omit=dev
 
 # ---- Runtime stage ----
 FROM node:22-bookworm-slim AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
 
-# Server runtime
-COPY server/package.json ./server/package.json
-COPY server/node_modules ./server/node_modules
-COPY server/src ./server/src
+# Install server dependencies from the committed lockfile (pure JS, no node-gyp)
+COPY server/package.json server/package-lock.json ./server/
+RUN cd server && npm ci --omit=dev
 
-# Seed/sample database and uploads directory
+# Application code + seed database + uploaded files
+COPY server/src ./server/src
 COPY server/data ./server/data
 COPY server/uploads ./server/uploads
 
-# Built frontend (server serves client/dist)
+# Built frontend (the server serves client/dist)
 COPY --from=build /build/client/dist ./client/dist
 
 WORKDIR /app/server
