@@ -1,6 +1,6 @@
 /**
  * Smart Cafe Table QR Menu & Ordering Management System — API server.
- * Express + Socket.IO + SQLite + JWT auth.
+ * Express + Socket.IO + Cloud Firestore + JWT auth.
  */
 require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
 const path = require('path');
@@ -12,9 +12,9 @@ const helmet = require('helmet');
 const { Server } = require('socket.io');
 const jwt = require('jsonwebtoken');
 
-const db = require('./db');
+const store = require('./store');
 const { JWT_SECRET, optionalAuth } = require('./auth');
-const { setIO, notify, unreadCount } = require('./util');
+const { setIO, unreadCount, getOrder } = require('./util');
 
 const PORT = Number(process.env.PORT) || 3001;
 const app = express();
@@ -52,7 +52,7 @@ app.use('/api/coupons', require('./routes/customers').couponsRouter);
 app.use('/api/reports', require('./routes/reports'));
 app.use('/api/notifications', require('./routes/notifications'));
 app.use('/api/settings', require('./routes/settings'));
-app.use('/api', require('./routes/settings')); // also exposes /api/system/*, /api/branches, /api/logo
+app.use('/api', require('./routes/settings')); // also exposes /api/system/*
 app.use('/api/dashboard', require('./routes/dashboard'));
 
 /* -------------------------------- Static client -------------------------------- */
@@ -82,34 +82,36 @@ app.use((err, req, res, _next) => {
 });
 
 /* -------------------------------- Socket.IO ----------------------------------- */
-io.use((socket, next) => {
-  const token = socket.handshake.auth && socket.handshake.auth.token;
-  if (token) {
-    try {
+io.use(async (socket, next) => {
+  try {
+    const token = socket.handshake.auth && socket.handshake.auth.token;
+    if (token) {
       const payload = jwt.verify(token, JWT_SECRET);
-      const user = db.prepare('SELECT id, name, role FROM users WHERE id = ? AND is_active = 1').get(payload.id);
-      if (user) socket.data.user = user;
-    } catch (_) { /* anonymous table clients are fine */ }
-  }
+      const user = await store.getById('users', payload.id);
+      if (user && user.is_active) {
+        socket.data.user = { id: user.id, name: user.name, role: user.role };
+      }
+    }
+  } catch (_) { /* anonymous table clients are fine */ }
   next();
 });
 
 io.on('connection', (socket) => {
-  // Staff dashboards join the broadcast room
   if (socket.data.user) {
     socket.join('staff');
-    socket.emit('notification:count', { count: unreadCount() });
+    unreadCount().then((count) => socket.emit('notification:count', { count })).catch(() => {});
   }
 
-  // Customer menu pages join their table room for live order status
-  socket.on('subscribe:table', ({ token } = {}) => {
-    if (token && /^[A-Za-z0-9_-]{8,64}$/.test(String(token))) {
-      const table = db.prepare('SELECT id, table_number FROM tables WHERE token = ?').get(String(token));
-      if (table) {
-        socket.join(`table:${token}`);
-        socket.emit('subscribed', { table });
+  socket.on('subscribe:table', async ({ token } = {}) => {
+    try {
+      if (token && /^[A-Za-z0-9_-]{8,64}$/.test(String(token))) {
+        const table = await store.findOneWhere('tables', 'token', String(token));
+        if (table) {
+          socket.join(`table:${token}`);
+          socket.emit('subscribed', { table: { id: table.id, table_number: table.table_number } });
+        }
       }
-    }
+    } catch (_) { /* ignore lookup errors for anonymous sockets */ }
   });
 
   socket.on('unsubscribe:table', ({ token } = {}) => { if (token) socket.leave(`table:${token}`); });
@@ -123,14 +125,10 @@ if (require.main === module) {
     console.log(`\n  ☕ Cafe QR server running → open in your browser: http://localhost:${PORT}`);
     console.log(`  → API:        http://localhost:${PORT}/api/health`);
     console.log(`  → Frontend:   ${hasClient ? `served from ${CLIENT_DIST}` : 'not built (run npm run build in client/)'}`);
-    console.log(`  → Database:   ${db.DB_FILE}`);
+    console.log(`  → Database:   Cloud Firestore (project: ${process.env.FIREBASE_PROJECT_ID || '(from service account)'})`);
     console.log(`  → Default login: ${process.env.SEED_ADMIN_EMAIL || 'admin@aromacafe.com'} / ${process.env.SEED_ADMIN_PASSWORD || 'admin123'}\n`);
   });
 
-  // Graceful shutdown: Fly/Render send SIGTERM on stop/redeploy. Node runs as
-  // PID 1 in the container, so a handler is also what makes the signal get
-  // delivered at all. Drain HTTP + Socket.IO, checkpoint the SQLite WAL into
-  // the main DB file, then exit — so a restart never loses/corrupts data.
   let shuttingDown = false;
   const shutdown = (signal) => {
     if (shuttingDown) return;
@@ -144,7 +142,6 @@ if (require.main === module) {
     server.close((err) => {
       clearTimeout(force);
       if (err) console.error('[shutdown] HTTP server close error:', err.message);
-      try { db.closeDatabase(); } catch (_) { /* ignore */ }
       console.log('[shutdown] Complete');
       process.exit(0);
     });
@@ -154,3 +151,4 @@ if (require.main === module) {
 }
 
 module.exports = { app, server, io };
+module.exports.getOrder = getOrder;

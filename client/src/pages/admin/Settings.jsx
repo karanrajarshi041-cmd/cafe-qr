@@ -284,7 +284,7 @@ function SystemTab({ s }) {
   const fileRef = useRef();
   useEffect(() => { api.get('/system/info').then(setInfo).catch(() => {}); }, []);
 
-  const doBackup = () => download('/system/backup', `cafe-backup-${new Date().toISOString().slice(0, 10)}.db`).catch(e => toast.error(e.message));
+  const doBackup = () => download('/system/backup', `cafe-backup-${new Date().toISOString().slice(0, 10)}.json`).catch(e => toast.error(e.message));
 
   const doResetDemo = async () => {
     const ok = await confirm({
@@ -335,13 +335,13 @@ function SystemTab({ s }) {
         </p>
       </Section>
 
-      <Section title="Backup & Restore" desc="Your data lives in a single SQLite file — download it any time.">
+      <Section title="Backup & Restore" desc="Your data lives in Cloud Firestore — download a JSON backup any time.">
         <div className="flex flex-wrap gap-3">
           <Button variant="gold" icon={Download} onClick={doBackup}>Download Backup</Button>
           <Button variant="danger" icon={RotateCcw} loading={restoring} onClick={() => fileRef.current?.click()}>
             Restore from Backup
           </Button>
-          <input ref={fileRef} type="file" accept=".db,application/octet-stream" className="hidden" onChange={doRestore} />
+          <input ref={fileRef} type="file" accept=".json,application/json" className="hidden" onChange={doRestore} />
         </div>
         <p className="text-xs text-red-600 bg-red-50 dark:bg-red-900/20 p-3 rounded-xl">
           Restore is restricted to Super Admin and overwrites the entire database. The app reconnects instantly.
@@ -352,7 +352,7 @@ function SystemTab({ s }) {
         {!info ? <Spinner /> : (
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             <InfoBox l="Version" v={info.version} />
-            <InfoBox l="Database" v={`${info.database} · ${info.db_size_kb} KB`} />
+            <InfoBox l="Database" v={info.db_size_kb ? `${info.database} · ${info.db_size_kb} KB` : info.database} />
             <InfoBox l="Node.js" v={info.node} />
             <InfoBox l="Uptime" v={`${Math.floor(info.uptime_s / 60)}m ${info.uptime_s % 60}s`} />
             <InfoBox l="Dishes" v={info.tables.dishes} />

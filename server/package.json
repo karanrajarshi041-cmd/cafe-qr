@@ -5,9 +5,10 @@
   "main": "src/index.js",
   "type": "commonjs",
   "scripts": {
-    "start": "node --experimental-sqlite src/index.js",
-    "dev": "node --experimental-sqlite --watch src/index.js",
-    "seed": "node --experimental-sqlite src/seed.js",
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "seed": "node src/seed.js",
+    "migrate:sqlite": "node --experimental-sqlite src/importSqlite.js",
     "test:firebase": "node src/testFirebase.js"
   },
   "dependencies": {

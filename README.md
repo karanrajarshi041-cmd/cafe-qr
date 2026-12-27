@@ -4,8 +4,8 @@ A complete, production-ready **QR menu + ordering + management** suite for cafes
 Customers scan a per-table QR code to browse the menu and order; staff run the whole
 operation — kitchen display, billing, inventory, staff, reports — from one dashboard.
 
-> Everything in this repo is **real and wired together**: working REST API, SQLite
-> database with seed data, Socket.IO real-time updates, QR generation, PDF invoices,
+> Everything in this repo is **real and wired together**: working REST API, Cloud
+> Firestore database with seed data, Socket.IO real-time updates, QR generation, PDF invoices,
 > Excel exports, JWT auth with role-based access control, and a responsive React UI.
 
 ---
@@ -37,7 +37,7 @@ operation — kitchen display, billing, inventory, staff, reports — from one d
 
 **Frontend:** React 18 · Vite · Tailwind CSS · Lucide icons · Recharts · react-router · socket.io-client
 **Backend:** Node.js · Express · Socket.IO · JWT · bcryptjs · multer · qrcode · pdfkit · exceljs
-**Database:** SQLite (zero-config, via better-sqlite3) — PostgreSQL reference schema included
+**Database:** Cloud Firestore (Firebase Admin SDK) · dish/logo uploads → Firebase Storage · legacy SQLite schema kept under `database/` for the one-off import
 **Real-time:** Socket.IO rooms (`staff` broadcasts + per-table `table:{token}` channels)
 
 ```
@@ -50,11 +50,14 @@ cafe-qr/
 ├── server/
 │   ├── package.json
 │   ├── .env                     # you create this
-│   ├── data/cafe.db             # created by seed
+│   ├── data/cafe.db             # legacy SQLite DB (one-off import source only)
+│   ├── secrets/                 # firebase-admin.json (git-ignored, local dev)
 │   ├── uploads/menu/*           # demo food photography
 │   └── src/
 │       ├── index.js             # express + socket.io + static serving
-│       ├── db.js                # schema, counters, runtime restore
+│       ├── firebase.js          # Admin SDK init (ADC + local key auto-detect)
+│       ├── store.js             # async Firestore data layer (numeric ids kept)
+│       ├── importSqlite.js      # one-off SQLite → Firestore import
 │       ├── seed.js              # full demo dataset
 │       ├── auth.js              # JWT + RBAC + audit
 │       ├── util.js              # notify / realtime / pricing helpers
@@ -88,7 +91,12 @@ npm install
 
 # 2) Create config + seed demo data (30 days of orders, tables, staff, stock…)
 cp ../.env.example .env
+#    …and place your Firebase service-account key at server/secrets/firebase-admin.json
+#    (Firebase Console → Project settings → Service accounts → Generate new private key)
+npm run test:firebase   # verify the Firestore connection first
 npm run seed            # add -- --force to wipe & reseed
+#    …or import an existing SQLite cafe.db instead:
+# npm run migrate:sqlite -- --dry-run   # preview counts, then drop --dry-run to import
 
 # 3) Frontend deps + build
 cd ../client
@@ -131,11 +139,7 @@ After seeding, print/scan a table QR. In a browser open:
 http://localhost:3001/#/t/<token>
 ```
 
-Get a token from **Tables & QR → QR Code**, or:
-
-```bash
-sqlite3 server/data/cafe.db "SELECT table_number, token FROM tables LIMIT 4"
-```
+Get a token from **Tables & QR → QR Code** (tokens live in the `tables` collection in Firestore).
 
 ---
 
@@ -150,8 +154,10 @@ Copy `.env.example` → `server/.env`:
 | `JWT_EXPIRES` | `12h` | Token lifetime |
 | `PUBLIC_URL` | auto | Origin baked into QR codes (set to your https domain) |
 | `CORS_ORIGIN` | reflect | Comma-separated allowed origins |
-| `DATA_DIR` / `DB_FILE` | `server/data` | SQLite location |
-| `UPLOAD_DIR` | `server/uploads` | Dish images & logos |
+| `FIREBASE_PROJECT_ID` | from key file | Firestore project (`cafe-qr-73ee8`) |
+| `GOOGLE_APPLICATION_CREDENTIALS` | `server/secrets/firebase-admin.json` | Service-account key (local dev only; Cloud Run uses its attached service account) |
+| `FIREBASE_STORAGE_BUCKET` | auto | Uploads bucket, e.g. `cafe-qr-73ee8.firebasestorage.app` |
+| `UPLOAD_DIR` | `server/uploads` | Local fallback + committed demo dish images |
 | `CLIENT_DIST` | `client/dist` | Built UI served by Express |
 | `SEED_ADMIN_*` | demo | Credentials created by the seed |
 
@@ -159,13 +165,14 @@ Copy `.env.example` → `server/.env`:
 
 ## Database
 
-* **Default: SQLite** — file at `server/data/cafe.db`, created & populated by `npm run seed`.
-  Exact schema: `database/schema.sqlite.sql`.
-* **PostgreSQL** — full translation in `database/schema.postgresql.sql`.
-  To switch, install `pg`, point a connection pool at your DB, apply the schema, and
-  adapt `server/src/db.js` (the SQL used across routes is otherwise standard).
-* **Backup / restore** — Settings → System: download the live `.db` file, or restore a
-  backup (Super Admin only; validated and hot-swapped at runtime).
+* **Cloud Firestore** is the live database (collections mirror the old tables;
+  `orders` embed their `items`, `bills` carry an `orderIds` array). Populate it with
+  `npm run seed`, or import the legacy SQLite database once with
+  `npm run migrate:sqlite` (preview first with `--dry-run`). Numeric ids, 1/0 flags
+  and ISO timestamps were preserved, so the API/frontend shapes are unchanged.
+  Legacy reference schemas: `database/schema.sqlite.sql`, `database/schema.postgresql.sql`.
+* **Backup / restore** — Settings → System: download a JSON backup of every
+  collection, or restore one (Super Admin only; replaces all current data).
 * **Reset demo data** — Settings → System → *Demo Data* (Owner / Super Admin):
   deletes every order, bill, payment, review, notification and customer profile, frees
   all tables, then regenerates a fresh 30-day demo history on top of your current menu,
@@ -246,14 +253,19 @@ curl -s -X POST localhost:3001/api/auth/login \
 
 ## Deployment notes
 
-**Fly.io (Docker):** the machine is pinned awake (`min_machines_running = 1`, no auto-stop) and a **persistent volume holds the database + uploads**, so restarts/redeploys no longer reset data or cause cold-start downtime. One-time setup before the first deploy:
+**Recommended: Cloud Run + Firestore** (same region `asia-south1`). The Express/Socket.IO
+server runs as one long-lived instance; Firestore and Firebase Storage hold the data, so
+no persistent disk is needed:
 
 ```bash
-fly volumes create cafe_data --size 1 -r iad   # matches [mounts] in fly.toml (/data)
-fly deploy
+gcloud run deploy cafe-qr-api --source . --region asia-south1 --port 3001 \
+  --allow-unauthenticated --max-instances=1 \
+  --set-env-vars FIREBASE_PROJECT_ID=cafe-qr-73ee8,JWT_SECRET=<strong-secret>,PUBLIC_URL=https://<your-domain>
 ```
 
-On first boot against the empty volume the server copies the committed seed database (`server/data/cafe.db`) automatically; after that, your live data persists. The server also shuts down gracefully on `SIGTERM` (drains connections, checkpoints the SQLite WAL). Note: Render's *free* tier still spins down and has an ephemeral filesystem — use a paid instance + persistent disk there, or Fly as configured above.
+(Cloud Run needs the Blaze plan + a billing account. Attach a service account with
+Firestore/Storage access instead of shipping a key file.) The legacy Fly/Render configs
+remain in the repo but target the old SQLite setup.
 
 1. `npm run build` in `client/`, then run `server/` with `npm start` (or PM2/forever).
 2. Set `PUBLIC_URL=https://your-domain` **before** printing QR codes so they encode
@@ -261,15 +273,15 @@ On first boot against the empty volume the server copies the committed seed data
 3. Set a strong `JWT_SECRET`, `NODE_ENV=production`.
 4. Terminate TLS (nginx/caddy) in front; proxy `/`, `/socket.io` (WebSocket!), and
    `/uploads` to the app port.
-5. Schedule backups: `GET /api/system/backup` (or cron-copy `server/data/cafe.db`).
-6. Optional cloud storage for images: swap the multer disk store in
-   `routes/menu.js` / `routes/settings.js` for S3/GCS — the API contract
-   (`dish_image` = URL) stays unchanged.
+5. Schedule backups: `GET /api/system/backup` downloads a JSON export (or enable
+   Firestore scheduled backups in the Firebase Console).
+6. Dish/logo uploads go to Firebase Storage when a bucket is configured
+   (`FIREBASE_STORAGE_BUCKET`), with a local-disk fallback for development.
 
 ## Security highlights
 
 * bcrypt password hashing (cost 10) · JWT bearer auth · role gate on **every** mutating endpoint
-* All SQL uses prepared statements (injection-proof) · JSON body limits · upload MIME/size filters
+* Firestore access is server-side only (Admin SDK; production-mode deny-all rules, IAM-secured) · JSON body limits · upload MIME/size filters
 * Table identification requires an unguessable ≥128-bit secret token (regenerable = instant revocation)
 * Refunds require manager+ · voids & manual discounts audited · full activity log · payment references stored
 

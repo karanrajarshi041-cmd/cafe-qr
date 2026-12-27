@@ -2,20 +2,24 @@
  * Reports & Analytics — daily/weekly/monthly/yearly sales, category & item-wise
  * sales, payment methods, GST, discounts, cancellations, inventory, staff
  * performance, plus Excel (.xlsx) and PDF export.
+ *
+ * Firestore has no GROUP BY, so aggregations run in memory over the
+ * relevant collections (orders embed their items; bills carry orderIds).
  */
 const express = require('express');
 const ExcelJS = require('exceljs');
 const PDFDocument = require('pdfkit');
-const db = require('../db');
+const store = require('../store');
 const { requireAuth, requireRole, audit } = require('../auth');
 const { getSettings, money } = require('../util');
 
 const router = express.Router();
+const ah = store.ah;
 const VIEW = ['owner', 'manager', 'cashier'];
 
 function periodRange(period, from, to) {
   const now = new Date();
-  const iso = d => d.toISOString().slice(0, 10);
+  const iso = (d) => d.toISOString().slice(0, 10);
   switch (period) {
     case 'daily': return { from: iso(now), to: iso(now), label: 'Today' };
     case 'weekly': { const s = new Date(now); s.setDate(now.getDate() - 6); return { from: iso(s), to: iso(now), label: 'Last 7 days' }; }
@@ -26,248 +30,464 @@ function periodRange(period, from, to) {
   }
 }
 
-/** Base WHERE over completed revenue orders (cancelled excluded by default). */
-function rangeWhere(range, { includeCancelled = false } = {}) {
-  const where = ['date(o.created_at) >= date(?)', 'date(o.created_at) <= date(?)'];
-  const params = [range.from, range.to];
-  if (!includeCancelled) where.push("o.status != 'cancelled'");
-  return { where, params };
+const inRange = (range, v) => {
+  const d = store.datePart(v);
+  return d >= range.from && d <= range.to;
+};
+const dayOf = (v) => store.datePart(v);
+const hourOf = (v) => {
+  const d = store.toDate(v);
+  return d ? String(d.getUTCHours()).padStart(2, '0') : '';
+};
+const monthOf = (v) => store.datePart(v).slice(0, 7);
+
+/** Load everything the reports need in one go. */
+async function loadAll() {
+  const [orders, bills, payments, refunds, dishes, categories, tables, users, ingredients, suppliers, purchases, movements, attendance, feedback, activity] =
+    await Promise.all([
+      store.list('orders'), store.list('bills'), store.list('payments'), store.list('refunds'),
+      store.list('dishes'), store.list('categories'), store.list('tables'), store.list('users'),
+      store.list('ingredients'), store.list('suppliers'), store.list('purchases'),
+      store.list('stock_movements'), store.list('attendance'), store.list('feedback'),
+      store.list('activity_logs'),
+    ]);
+  return { orders, bills, payments, refunds, dishes, categories, tables, users, ingredients, suppliers, purchases, movements, attendance, feedback, activity };
+}
+
+function revenueOrders(all, range, { includeCancelled = false } = {}) {
+  return all.orders.filter((o) => inRange(range, o.created_at) && (includeCancelled || o.status !== 'cancelled'));
+}
+
+function bucketOf(o, period, range) {
+  if (period === 'yearly') return monthOf(o.created_at);
+  if (range.from === range.to) return hourOf(o.created_at);
+  return dayOf(o.created_at);
+}
+
+const sum = (rows, f) => rows.reduce((s, r) => s + Number(r[f] || 0), 0);
+
+function groupBy(rows, keyFn) {
+  const map = new Map();
+  for (const r of rows) {
+    const k = keyFn(r);
+    if (!map.has(k)) map.set(k, []);
+    map.get(k).push(r);
+  }
+  return map;
 }
 
 /** GET /api/reports/sales?period=daily|weekly|monthly|yearly|custom — headline KPIs + time series. */
-router.get('/sales', requireAuth, requireRole(...VIEW), (req, res) => {
+router.get('/sales', requireAuth, requireRole(...VIEW), ah(async (req, res) => {
   const range = periodRange(req.query.period, req.query.from, req.query.to);
-  const { where, params } = rangeWhere(range);
-  const granularity = ['yearly'].includes(req.query.period) ? "strftime('%Y-%m', o.created_at)"
-    : (range.from === range.to ? "strftime('%H', o.created_at)" : 'date(o.created_at)');
-  const totals = db.prepare(`
-    SELECT COUNT(*) AS orders,
-      COALESCE(SUM(o.total), 0) AS revenue,
-      COALESCE(SUM(o.subtotal), 0) AS subtotal,
-      COALESCE(SUM(o.discount), 0) AS discount,
-      COALESCE(SUM(o.tax), 0) AS tax,
-      COALESCE(SUM(o.service_charge), 0) AS service_charge,
-      COALESCE(AVG(o.total), 0) AS avg_order
-    FROM orders o WHERE ${where.join(' AND ')}`).get(...params);
-  const series = db.prepare(`
-    SELECT ${granularity} AS bucket, COUNT(*) AS orders, COALESCE(SUM(o.total), 0) AS revenue
-    FROM orders o WHERE ${where.join(' AND ')} GROUP BY bucket ORDER BY bucket`).all(...params);
-  const byStatus = db.prepare(`
-    SELECT status, COUNT(*) c FROM orders o WHERE date(o.created_at) >= date(?) AND date(o.created_at) <= date(?)
-    GROUP BY status`).all(range.from, range.to);
-  const payments = db.prepare(`
-    SELECT p.method, COUNT(*) count, COALESCE(SUM(p.amount),0) total
-    FROM payments p JOIN bills b ON b.id = p.bill_id
-    WHERE p.status = 'success' AND date(p.created_at) >= date(?) AND date(p.created_at) <= date(?)
-    GROUP BY p.method`).all(range.from, range.to);
-  const top = db.prepare(`
-    SELECT oi.dish_name, oi.food_type, SUM(oi.qty) qty, SUM(oi.total) revenue, COUNT(DISTINCT oi.order_id) orders
-    FROM order_items oi JOIN orders o ON o.id = oi.order_id
-    WHERE ${where.join(' AND ')} GROUP BY oi.dish_name ORDER BY qty DESC LIMIT 10`).all(...params);
-  const today = db.prepare(`
-    SELECT COUNT(*) orders, COALESCE(SUM(total),0) revenue FROM orders
-    WHERE date(created_at) = date('now') AND status != 'cancelled'`).get();
+  const all = await loadAll();
+  const rows = revenueOrders(all, range);
+  const totals = {
+    orders: rows.length,
+    revenue: money(sum(rows, 'total')),
+    subtotal: money(sum(rows, 'subtotal')),
+    discount: money(sum(rows, 'discount')),
+    tax: money(sum(rows, 'tax')),
+    service_charge: money(sum(rows, 'service_charge')),
+    avg_order: rows.length ? money(sum(rows, 'total') / rows.length) : 0,
+  };
+  const seriesMap = groupBy(rows, (o) => bucketOf(o, req.query.period, range));
+  const series = [...seriesMap.entries()]
+    .sort((a, b) => String(a[0]).localeCompare(String(b[0])))
+    .map(([bucket, grp]) => ({ bucket, orders: grp.length, revenue: money(sum(grp, 'total')) }));
+
+  const rangeOrders = all.orders.filter((o) => inRange(range, o.created_at));
+  const byStatus = [...groupBy(rangeOrders, (o) => o.status).entries()]
+    .map(([status, grp]) => ({ status, c: grp.length }));
+
+  const billIds = new Set(all.bills.map((b) => Number(b.id)));
+  const payMap = groupBy(
+    all.payments.filter((p) => p.status === 'success' && billIds.has(Number(p.bill_id)) && inRange(range, p.created_at)),
+    (p) => p.method,
+  );
+  const payments = [...payMap.entries()].map(([method, grp]) => ({ method, count: grp.length, total: money(sum(grp, 'amount')) }));
+
+  const itemMap = new Map();
+  for (const o of rows) {
+    for (const it of o.items || []) {
+      const cur = itemMap.get(it.dish_name) || { dish_name: it.dish_name, food_type: it.food_type, qty: 0, revenue: 0, orderIds: new Set() };
+      cur.qty += Number(it.qty);
+      cur.revenue = money(cur.revenue + Number(it.total));
+      cur.orderIds.add(Number(o.id));
+      itemMap.set(it.dish_name, cur);
+    }
+  }
+  const top = [...itemMap.values()]
+    .sort((a, b) => b.qty - a.qty)
+    .slice(0, 10)
+    .map((x) => ({ dish_name: x.dish_name, food_type: x.food_type, qty: x.qty, revenue: x.revenue, orders: x.orderIds.size }));
+
+  const todayStr = store.todayISO();
+  const todayRows = all.orders.filter((o) => dayOf(o.created_at) === todayStr && o.status !== 'cancelled');
+  const today = { orders: todayRows.length, revenue: money(sum(todayRows, 'total')) };
+
   res.json({ period: req.query.period || 'daily', range, totals, series, by_status: byStatus, payments, top_items: top, today });
-});
+}));
 
 /** GET /api/reports/items — item-wise sales. */
-router.get('/items', requireAuth, requireRole(...VIEW), (req, res) => {
+router.get('/items', requireAuth, requireRole(...VIEW), ah(async (req, res) => {
   const range = periodRange(req.query.period, req.query.from, req.query.to);
-  const { where, params } = rangeWhere(range);
-  const rows = db.prepare(`
-    SELECT oi.dish_id, oi.dish_name, oi.food_type,
-      SUM(oi.qty) AS quantity, SUM(oi.total) AS revenue,
-      COUNT(DISTINCT oi.order_id) AS orders,
-      c.name AS category
-    FROM order_items oi
-    JOIN orders o ON o.id = oi.order_id
-    LEFT JOIN dishes d ON d.id = oi.dish_id
-    LEFT JOIN categories c ON c.id = d.category_id
-    WHERE ${where.join(' AND ')}
-    GROUP BY oi.dish_name ORDER BY revenue DESC`).all(...params);
+  const all = await loadAll();
+  const dishById = new Map(all.dishes.map((d) => [Number(d.id), d]));
+  const catById = new Map(all.categories.map((c) => [Number(c.id), c]));
+  const map = new Map();
+  for (const o of revenueOrders(all, range)) {
+    for (const it of o.items || []) {
+      const cur = map.get(it.dish_name) || {
+        dish_id: it.dish_id, dish_name: it.dish_name, food_type: it.food_type,
+        quantity: 0, revenue: 0, orderIds: new Set(),
+      };
+      cur.quantity += Number(it.qty);
+      cur.revenue = money(cur.revenue + Number(it.total));
+      cur.orderIds.add(Number(o.id));
+      map.set(it.dish_name, cur);
+    }
+  }
+  const rows = [...map.values()]
+    .sort((a, b) => b.revenue - a.revenue)
+    .map((x) => {
+      const dish = x.dish_id != null ? dishById.get(Number(x.dish_id)) : null;
+      const cat = dish && dish.category_id != null ? catById.get(Number(dish.category_id)) : null;
+      return {
+        dish_id: x.dish_id, dish_name: x.dish_name, food_type: x.food_type,
+        quantity: x.quantity, revenue: x.revenue, orders: x.orderIds.size,
+        category: cat ? cat.name : null,
+      };
+    });
   res.json({ range, rows });
-});
+}));
 
 /** GET /api/reports/categories — category-wise sales. */
-router.get('/categories', requireAuth, requireRole(...VIEW), (req, res) => {
+router.get('/categories', requireAuth, requireRole(...VIEW), ah(async (req, res) => {
   const range = periodRange(req.query.period, req.query.from, req.query.to);
-  const { where, params } = rangeWhere(range);
-  const rows = db.prepare(`
-    SELECT COALESCE(c.name, 'Uncategorised') AS category,
-      SUM(oi.qty) AS quantity, SUM(oi.total) AS revenue
-    FROM order_items oi
-    JOIN orders o ON o.id = oi.order_id
-    LEFT JOIN dishes d ON d.id = oi.dish_id
-    LEFT JOIN categories c ON c.id = d.category_id
-    WHERE ${where.join(' AND ')}
-    GROUP BY category ORDER BY revenue DESC`).all(...params);
+  const all = await loadAll();
+  const dishById = new Map(all.dishes.map((d) => [Number(d.id), d]));
+  const catById = new Map(all.categories.map((c) => [Number(c.id), c]));
+  const map = new Map();
+  for (const o of revenueOrders(all, range)) {
+    for (const it of o.items || []) {
+      const dish = it.dish_id != null ? dishById.get(Number(it.dish_id)) : null;
+      const cat = dish && dish.category_id != null ? catById.get(Number(dish.category_id)) : null;
+      const name = cat ? cat.name : 'Uncategorised';
+      const cur = map.get(name) || { category: name, quantity: 0, revenue: 0 };
+      cur.quantity += Number(it.qty);
+      cur.revenue = money(cur.revenue + Number(it.total));
+      map.set(name, cur);
+    }
+  }
+  const rows = [...map.values()].sort((a, b) => b.revenue - a.revenue);
   res.json({ range, rows });
-});
+}));
 
 /** GET /api/reports/payments — payment-method breakdown. */
-router.get('/payments', requireAuth, requireRole(...VIEW), (req, res) => {
+router.get('/payments', requireAuth, requireRole(...VIEW), ah(async (req, res) => {
   const range = periodRange(req.query.period, req.query.from, req.query.to);
-  const rows = db.prepare(`
-    SELECT p.method, COUNT(*) AS transactions, COALESCE(SUM(p.amount),0) AS total
-    FROM payments p JOIN bills b ON b.id = p.bill_id
-    WHERE p.status = 'success' AND date(p.created_at) >= date(?) AND date(p.created_at) <= date(?)
-    GROUP BY p.method ORDER BY total DESC`).all(range.from, range.to);
-  const refunds = db.prepare(`
-    SELECT COUNT(*) count, COALESCE(SUM(r.amount),0) total FROM refunds r
-    WHERE date(r.created_at) >= date(?) AND date(r.created_at) <= date(?)`).get(range.from, range.to);
+  const all = await loadAll();
+  const billIds = new Set(all.bills.map((b) => Number(b.id)));
+  const payMap = groupBy(
+    all.payments.filter((p) => p.status === 'success' && billIds.has(Number(p.bill_id)) && inRange(range, p.created_at)),
+    (p) => p.method,
+  );
+  const rows = [...payMap.entries()]
+    .map(([method, grp]) => ({ method, transactions: grp.length, total: money(sum(grp, 'amount')) }))
+    .sort((a, b) => b.total - a.total);
+  const rangeRefunds = all.refunds.filter((r) => inRange(range, r.created_at));
+  const refunds = { count: rangeRefunds.length, total: money(sum(rangeRefunds, 'amount')) };
   res.json({ range, rows, refunds });
-});
+}));
 
 /** GET /api/reports/gst — GST collected (tax report). */
-router.get('/gst', requireAuth, requireRole(...VIEW, 'cashier'), (req, res) => {
+router.get('/gst', requireAuth, requireRole(...VIEW, 'cashier'), ah(async (req, res) => {
   const range = periodRange(req.query.period, req.query.from, req.query.to);
-  const rows = db.prepare(`
-    SELECT date(b.created_at) AS day,
-      b.tax_percent,
-      COALESCE(SUM(b.subtotal),0) taxable_base,
-      COALESCE(SUM(b.tax),0) tax_collected,
-      COALESCE(SUM(b.service_charge),0) service_collected,
-      COALESCE(SUM(b.total),0) gross
-    FROM bills b
-    WHERE b.status != 'void' AND date(b.created_at) >= date(?) AND date(b.created_at) <= date(?)
-    GROUP BY day, b.tax_percent ORDER BY day`).all(range.from, range.to);
+  const all = await loadAll();
+  const map = new Map();
+  for (const b of all.bills) {
+    if (b.status === 'void' || !inRange(range, b.created_at)) continue;
+    const key = `${dayOf(b.created_at)}|${b.tax_percent}`;
+    const cur = map.get(key) || {
+      day: dayOf(b.created_at), tax_percent: b.tax_percent,
+      taxable_base: 0, tax_collected: 0, service_collected: 0, gross: 0,
+    };
+    cur.taxable_base = money(cur.taxable_base + Number(b.subtotal));
+    cur.tax_collected = money(cur.tax_collected + Number(b.tax));
+    cur.service_collected = money(cur.service_collected + Number(b.service_charge));
+    cur.gross = money(cur.gross + Number(b.total));
+    map.set(key, cur);
+  }
+  const rows = [...map.values()].sort((a, b) => String(a.day).localeCompare(String(b.day)));
   const totals = rows.reduce((a, r) => ({
     taxable_base: money(a.taxable_base + r.taxable_base),
     tax_collected: money(a.tax_collected + r.tax_collected),
     service_collected: money(a.service_collected + r.service_collected),
     gross: money(a.gross + r.gross),
   }), { taxable_base: 0, tax_collected: 0, service_collected: 0, gross: 0 });
-  res.json({ range, rows, totals, gst_percent: getSettings().gst_percent });
-});
+  const settings = await getSettings();
+  res.json({ range, rows, totals, gst_percent: settings.gst_percent });
+}));
 
 /** GET /api/reports/discounts — discount/coupon leakage. */
-router.get('/discounts', requireAuth, requireRole(...VIEW), (req, res) => {
+router.get('/discounts', requireAuth, requireRole(...VIEW), ah(async (req, res) => {
   const range = periodRange(req.query.period, req.query.from, req.query.to);
-  const orders = db.prepare(`
-    SELECT COUNT(*) AS orders_with_discount, COALESCE(SUM(discount),0) AS happy_hour_discount
-    FROM orders o WHERE discount > 0 AND date(o.created_at) >= date(?) AND date(o.created_at) <= date(?)`)
-    .get(range.from, range.to);
-  const coupons = db.prepare(`
-    SELECT b.discount_code, COUNT(*) uses, COALESCE(SUM(b.discount),0) AS total_discount
-    FROM bills b WHERE b.discount_code IS NOT NULL AND b.status = 'paid'
-      AND date(b.created_at) >= date(?) AND date(b.created_at) <= date(?)
-    GROUP BY b.discount_code ORDER BY total_discount DESC`).all(range.from, range.to);
+  const all = await loadAll();
+  const discounted = all.orders.filter((o) => Number(o.discount) > 0 && inRange(range, o.created_at));
+  const orders = {
+    orders_with_discount: discounted.length,
+    happy_hour_discount: money(sum(discounted, 'discount')),
+  };
+  const couponMap = new Map();
+  for (const b of all.bills) {
+    if (!b.discount_code || b.status !== 'paid' || !inRange(range, b.created_at)) continue;
+    const cur = couponMap.get(b.discount_code) || { discount_code: b.discount_code, uses: 0, total_discount: 0 };
+    cur.uses++;
+    cur.total_discount = money(cur.total_discount + Number(b.discount));
+    couponMap.set(b.discount_code, cur);
+  }
+  const coupons = [...couponMap.values()].sort((a, b) => b.total_discount - a.total_discount);
   res.json({ range, ...orders, coupons });
-});
+}));
 
 /** GET /api/reports/cancelled — cancelled order reports. */
-router.get('/cancelled', requireAuth, requireRole(...VIEW), (req, res) => {
+router.get('/cancelled', requireAuth, requireRole(...VIEW), ah(async (req, res) => {
   const range = periodRange(req.query.period, req.query.from, req.query.to);
-  const rows = db.prepare(`
-    SELECT o.id, o.order_number, o.cancelled_reason, o.total, o.created_at,
-      t.table_number, u.name AS cancelled_by_name
-    FROM orders o LEFT JOIN tables t ON t.id = o.table_id
-    LEFT JOIN activity_logs a ON a.action = 'order_status' AND a.details LIKE '%' || o.order_number || '%'
-    LEFT JOIN users u ON u.id = a.user_id
-    WHERE o.status = 'cancelled' AND date(o.created_at) >= date(?) AND date(o.created_at) <= date(?)
-    GROUP BY o.id ORDER BY o.id DESC`).all(range.from, range.to);
+  const all = await loadAll();
+  const tableById = new Map(all.tables.map((t) => [Number(t.id), t]));
+  const userById = new Map(all.users.map((u) => [Number(u.id), u]));
+  const rows = all.orders
+    .filter((o) => o.status === 'cancelled' && inRange(range, o.created_at))
+    .sort((a, b) => Number(b.id) - Number(a.id))
+    .map((o) => {
+      const t = o.table_id != null ? tableById.get(Number(o.table_id)) : null;
+      const log = all.activity
+        .filter((a) => a.action === 'order_status' && String(a.details || '').includes(o.order_number))
+        .sort((a, b) => Number(b.id) - Number(a.id))[0];
+      const u = log && log.user_id != null ? userById.get(Number(log.user_id)) : null;
+      return {
+        id: o.id, order_number: o.order_number, cancelled_reason: o.cancelled_reason,
+        total: o.total, created_at: o.created_at,
+        table_number: t ? t.table_number : null,
+        cancelled_by_name: u ? u.name : null,
+      };
+    });
   const lost = money(rows.reduce((s, r) => s + Number(r.total), 0));
   res.json({ range, rows, count: rows.length, lost_revenue: lost });
-});
+}));
 
 /** GET /api/reports/inventory — stock value, low stock, purchases. */
-router.get('/inventory', requireAuth, requireRole(...VIEW, 'kitchen'), (_req, res) => {
-  const stock = db.prepare(`
-    SELECT i.*, s.name AS supplier_name, (i.quantity * i.cost_per_unit) AS stock_value,
-      CASE WHEN i.quantity <= i.min_quantity THEN 1 ELSE 0 END AS is_low
-    FROM ingredients i LEFT JOIN suppliers s ON s.id = i.supplier_id ORDER BY is_low DESC, i.name`).all();
+router.get('/inventory', requireAuth, requireRole(...VIEW, 'kitchen'), ah(async (_req, res) => {
+  const all = await loadAll();
+  const supById = new Map(all.suppliers.map((s) => [Number(s.id), s]));
+  const stock = all.ingredients
+    .map((i) => {
+      const sup = i.supplier_id != null ? supById.get(Number(i.supplier_id)) : null;
+      return {
+        ...i,
+        supplier_name: sup ? sup.name : null,
+        stock_value: money(Number(i.quantity) * Number(i.cost_per_unit)),
+        is_low: Number(i.quantity) <= Number(i.min_quantity) ? 1 : 0,
+      };
+    })
+    .sort((a, b) => (b.is_low - a.is_low) || String(a.name).localeCompare(String(b.name)));
   const stock_value = money(stock.reduce((s, i) => s + Number(i.stock_value), 0));
-  const low = stock.filter(i => i.is_low);
-  const usage = db.prepare(`
-    SELECT i.name, i.unit, SUM(ABS(m.change)) AS used
-    FROM stock_movements m JOIN ingredients i ON i.id = m.ingredient_id
-    WHERE m.type = 'usage' AND date(m.created_at) >= date(date('now', '-30 days'))
-    GROUP BY i.id ORDER BY used DESC LIMIT 15`).all();
-  const purchases = db.prepare(`
-    SELECT COALESCE(SUM(total),0) AS spend_30d FROM purchases
-    WHERE date(purchased_at) >= date(date('now', '-30 days'))`).get();
+  const low = stock.filter((i) => i.is_low);
+
+  const since30 = new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString().slice(0, 10);
+  const ingById = new Map(all.ingredients.map((i) => [Number(i.id), i]));
+  const usageMap = new Map();
+  for (const m of all.movements) {
+    if (m.type !== 'usage' || dayOf(m.created_at) < since30) continue;
+    const ing = ingById.get(Number(m.ingredient_id));
+    if (!ing) continue;
+    const cur = usageMap.get(Number(ing.id)) || { name: ing.name, unit: ing.unit, used: 0 };
+    cur.used = money(cur.used + Math.abs(Number(m.change)));
+    usageMap.set(Number(ing.id), cur);
+  }
+  const usage = [...usageMap.values()].sort((a, b) => b.used - a.used).slice(0, 15);
+  const purchases = { spend_30d: money(all.purchases.filter((p) => dayOf(p.purchased_at) >= since30).reduce((s, p) => s + Number(p.total), 0)) };
   res.json({ stock, stock_value, low_stock: low, usage, purchases_30d: purchases.spend_30d });
-});
+}));
 
 /** GET /api/reports/staff — staff performance report. */
-router.get('/staff', requireAuth, requireRole(...VIEW), (req, res) => {
+router.get('/staff', requireAuth, requireRole(...VIEW), ah(async (req, res) => {
   const range = periodRange(req.query.period, req.query.from, req.query.to);
-  const rows = db.prepare(`
-    SELECT u.id, u.name, u.role,
-      COUNT(o.id) AS orders_handled,
-      SUM(CASE WHEN o.status = 'completed' THEN 1 ELSE 0 END) AS completed,
-      SUM(CASE WHEN o.status = 'cancelled' THEN 1 ELSE 0 END) AS cancelled,
-      COALESCE(SUM(CASE WHEN o.status = 'completed' THEN o.total ELSE 0 END), 0) AS revenue
-    FROM users u LEFT JOIN orders o ON o.waiter_id = u.id
-      AND date(o.created_at) >= date(?) AND date(o.created_at) <= date(?)
-    WHERE u.role IN ('waiter','manager','cashier') AND u.is_active = 1
-    GROUP BY u.id ORDER BY revenue DESC`).all(range.from, range.to);
-  const attendance = db.prepare(`
-    SELECT u.name, a.day, a.check_in, a.check_out FROM attendance a JOIN users u ON u.id = a.user_id
-    WHERE a.day >= date(?) AND a.day <= date(?) ORDER BY a.day DESC, u.name`).all(range.from, range.to);
+  const all = await loadAll();
+  const userById = new Map(all.users.map((u) => [Number(u.id), u]));
+  const rows = all.users
+    .filter((u) => ['waiter', 'manager', 'cashier'].includes(u.role) && u.is_active)
+    .map((u) => {
+      const mine = all.orders.filter((o) => Number(o.waiter_id) === Number(u.id) && inRange(range, o.created_at));
+      return {
+        id: u.id, name: u.name, role: u.role,
+        orders_handled: mine.length,
+        completed: mine.filter((o) => o.status === 'completed').length,
+        cancelled: mine.filter((o) => o.status === 'cancelled').length,
+        revenue: money(mine.filter((o) => o.status === 'completed').reduce((s, o) => s + Number(o.total), 0)),
+      };
+    })
+    .sort((a, b) => b.revenue - a.revenue);
+  const attendance = all.attendance
+    .filter((a) => a.day >= range.from && a.day <= range.to)
+    .sort((a, b) => String(b.day).localeCompare(String(a.day)))
+    .map((a) => {
+      const u = userById.get(Number(a.user_id));
+      return { name: u ? u.name : null, day: a.day, check_in: a.check_in, check_out: a.check_out };
+    });
   res.json({ range, rows, attendance });
-});
+}));
 
 /** GET /api/reports/feedback — ratings report. */
-router.get('/feedback', requireAuth, requireRole(...VIEW), (req, res) => {
+router.get('/feedback', requireAuth, requireRole(...VIEW), ah(async (req, res) => {
   const range = periodRange(req.query.period, req.query.from, req.query.to);
-  const summary = db.prepare(`
-    SELECT COUNT(*) count, ROUND(AVG(rating),2) avg_rating,
-      SUM(CASE WHEN rating >= 4 THEN 1 ELSE 0 END) positive,
-      SUM(CASE WHEN rating <= 2 THEN 1 ELSE 0 END) negative
-    FROM feedback WHERE date(created_at) >= date(?) AND date(created_at) <= date(?)`).get(range.from, range.to);
-  const dist = db.prepare(`
-    SELECT rating, COUNT(*) count FROM feedback
-    WHERE date(created_at) >= date(?) AND date(created_at) <= date(?) GROUP BY rating ORDER BY rating`).all(range.from, range.to);
-  res.json({ range, summary, distribution: dist });
-});
+  const all = await loadAll();
+  const rows = all.feedback.filter((f) => inRange(range, f.created_at));
+  const summary = {
+    count: rows.length,
+    avg_rating: rows.length ? Math.round((rows.reduce((s, f) => s + Number(f.rating), 0) / rows.length) * 100) / 100 : null,
+    positive: rows.filter((f) => Number(f.rating) >= 4).length,
+    negative: rows.filter((f) => Number(f.rating) <= 2).length,
+  };
+  const distMap = groupBy(rows, (f) => Number(f.rating));
+  const distribution = [...distMap.entries()]
+    .sort((a, b) => Number(a[0]) - Number(b[0]))
+    .map(([rating, grp]) => ({ rating: Number(rating), count: grp.length }));
+  res.json({ range, summary, distribution });
+}));
 
 /* ------------------------------- Exports ------------------------------- */
 
 /** Build rows for any report type (shared by JSON, Excel and PDF). */
 async function buildReport(type, req) {
+  const all = await loadAll();
+  const billIds = new Set(all.bills.map((b) => Number(b.id)));
+  const dishById = new Map(all.dishes.map((d) => [Number(d.id), d]));
+  const catById = new Map(all.categories.map((c) => [Number(c.id), c]));
+  const tableById = new Map(all.tables.map((t) => [Number(t.id), t]));
+  const supById = new Map(all.suppliers.map((s) => [Number(s.id), s]));
+
+  function dailySeries(range) {
+    const map = new Map();
+    for (const o of revenueOrders(all, range)) {
+      const day = dayOf(o.created_at);
+      const cur = map.get(day) || { day, orders: 0, revenue: 0, tax: 0 };
+      cur.orders++;
+      cur.revenue = money(cur.revenue + Number(o.total));
+      cur.tax = money(cur.tax + Number(o.tax));
+      map.set(day, cur);
+    }
+    return [...map.values()].sort((a, b) => String(a.day).localeCompare(String(b.day)));
+  }
+
   switch (type) {
     case 'sales': {
       const range = periodRange(req.query.period, req.query.from, req.query.to);
-      const { where, params } = rangeWhere(range);
-      const totals = db.prepare(`SELECT COUNT(*) orders, COALESCE(SUM(o.total),0) revenue, COALESCE(SUM(o.tax),0) tax, COALESCE(AVG(o.total),0) avg_order FROM orders o WHERE ${where.join(' AND ')}`).get(...params);
-      const rows = db.prepare(`SELECT date(o.created_at) day, COUNT(*) orders, COALESCE(SUM(o.total),0) revenue, COALESCE(SUM(o.tax),0) tax FROM orders o WHERE ${where.join(' AND ')} GROUP BY day ORDER BY day`).all(...params);
-      return { title: 'Sales Report', range, totals, rows, columns: ['day', 'orders', 'revenue', 'tax'] };
+      const rowsAll = revenueOrders(all, range);
+      const totals = {
+        orders: rowsAll.length,
+        revenue: money(sum(rowsAll, 'total')),
+        tax: money(sum(rowsAll, 'tax')),
+        avg_order: rowsAll.length ? money(sum(rowsAll, 'total') / rowsAll.length) : 0,
+      };
+      return { title: 'Sales Report', range, totals, rows: dailySeries(range), columns: ['day', 'orders', 'revenue', 'tax'] };
     }
     case 'items': {
       const range = periodRange(req.query.period, req.query.from, req.query.to);
-      const { where, params } = rangeWhere(range);
-      const rows = db.prepare(`SELECT oi.dish_name AS item, SUM(oi.qty) quantity, SUM(oi.total) revenue FROM order_items oi JOIN orders o ON o.id = oi.order_id WHERE ${where.join(' AND ')} GROUP BY oi.dish_name ORDER BY revenue DESC`).all(...params);
+      const map = new Map();
+      for (const o of revenueOrders(all, range)) {
+        for (const it of o.items || []) {
+          const cur = map.get(it.dish_name) || { item: it.dish_name, quantity: 0, revenue: 0 };
+          cur.quantity += Number(it.qty);
+          cur.revenue = money(cur.revenue + Number(it.total));
+          map.set(it.dish_name, cur);
+        }
+      }
+      const rows = [...map.values()].sort((a, b) => b.revenue - a.revenue);
       return { title: 'Item-wise Sales Report', range, rows, columns: ['item', 'quantity', 'revenue'] };
     }
     case 'categories': {
       const range = periodRange(req.query.period, req.query.from, req.query.to);
-      const { where, params } = rangeWhere(range);
-      const rows = db.prepare(`SELECT COALESCE(c.name,'Uncategorised') category, SUM(oi.qty) quantity, SUM(oi.total) revenue FROM order_items oi JOIN orders o ON o.id = oi.order_id LEFT JOIN dishes d ON d.id = oi.dish_id LEFT JOIN categories c ON c.id = d.category_id WHERE ${where.join(' AND ')} GROUP BY category ORDER BY revenue DESC`).all(...params);
+      const map = new Map();
+      for (const o of revenueOrders(all, range)) {
+        for (const it of o.items || []) {
+          const dish = it.dish_id != null ? dishById.get(Number(it.dish_id)) : null;
+          const cat = dish && dish.category_id != null ? catById.get(Number(dish.category_id)) : null;
+          const name = cat ? cat.name : 'Uncategorised';
+          const cur = map.get(name) || { category: name, quantity: 0, revenue: 0 };
+          cur.quantity += Number(it.qty);
+          cur.revenue = money(cur.revenue + Number(it.total));
+          map.set(name, cur);
+        }
+      }
+      const rows = [...map.values()].sort((a, b) => b.revenue - a.revenue);
       return { title: 'Category-wise Sales Report', range, rows, columns: ['category', 'quantity', 'revenue'] };
     }
     case 'payments': {
       const range = periodRange(req.query.period, req.query.from, req.query.to);
-      const rows = db.prepare(`SELECT p.method, COUNT(*) transactions, COALESCE(SUM(p.amount),0) total FROM payments p JOIN bills b ON b.id = p.bill_id WHERE p.status = 'success' AND date(p.created_at) >= date(?) AND date(p.created_at) <= date(?) GROUP BY p.method ORDER BY total DESC`).all(range.from, range.to);
+      const payMap = groupBy(
+        all.payments.filter((p) => p.status === 'success' && billIds.has(Number(p.bill_id)) && inRange(range, p.created_at)),
+        (p) => p.method,
+      );
+      const rows = [...payMap.entries()]
+        .map(([method, grp]) => ({ method, transactions: grp.length, total: money(sum(grp, 'amount')) }))
+        .sort((a, b) => b.total - a.total);
       return { title: 'Payment Method Report', range, rows, columns: ['method', 'transactions', 'total'] };
     }
     case 'gst': {
       const range = periodRange(req.query.period, req.query.from, req.query.to);
-      const rows = db.prepare(`SELECT date(b.created_at) day, b.tax_percent, SUM(b.subtotal) taxable_base, SUM(b.tax) tax_collected FROM bills b WHERE b.status != 'void' AND date(b.created_at) >= date(?) AND date(b.created_at) <= date(?) GROUP BY day ORDER BY day`).all(range.from, range.to);
+      const map = new Map();
+      for (const b of all.bills) {
+        if (b.status === 'void' || !inRange(range, b.created_at)) continue;
+        const key = `${dayOf(b.created_at)}|${b.tax_percent}`;
+        const cur = map.get(key) || { day: dayOf(b.created_at), tax_percent: b.tax_percent, taxable_base: 0, tax_collected: 0 };
+        cur.taxable_base = money(cur.taxable_base + Number(b.subtotal));
+        cur.tax_collected = money(cur.tax_collected + Number(b.tax));
+        map.set(key, cur);
+      }
+      const rows = [...map.values()].sort((a, b) => String(a.day).localeCompare(String(b.day)));
       return { title: 'GST Report', range, rows, columns: ['day', 'tax_percent', 'taxable_base', 'tax_collected'] };
     }
     case 'cancelled': {
       const range = periodRange(req.query.period, req.query.from, req.query.to);
-      const rows = db.prepare(`SELECT o.order_number, t.table_number, o.cancelled_reason, o.total, o.created_at FROM orders o LEFT JOIN tables t ON t.id = o.table_id WHERE o.status = 'cancelled' AND date(o.created_at) >= date(?) AND date(o.created_at) <= date(?) ORDER BY o.id DESC`).all(range.from, range.to);
+      const rows = all.orders
+        .filter((o) => o.status === 'cancelled' && inRange(range, o.created_at))
+        .sort((a, b) => Number(b.id) - Number(a.id))
+        .map((o) => {
+          const t = o.table_id != null ? tableById.get(Number(o.table_id)) : null;
+          return {
+            order_number: o.order_number, table_number: t ? t.table_number : null,
+            cancelled_reason: o.cancelled_reason, total: o.total, created_at: o.created_at,
+          };
+        });
       return { title: 'Cancelled Orders Report', range, rows, columns: ['order_number', 'table_number', 'cancelled_reason', 'total', 'created_at'] };
     }
     case 'inventory': {
-      const rows = db.prepare(`SELECT i.name, i.unit, i.quantity, i.min_quantity, i.cost_per_unit, (i.quantity * i.cost_per_unit) stock_value, COALESCE(s.name,'-') supplier FROM ingredients i LEFT JOIN suppliers s ON s.id = i.supplier_id ORDER BY i.name`).all();
+      const rows = [...all.ingredients]
+        .sort((a, b) => String(a.name).localeCompare(String(b.name)))
+        .map((i) => {
+          const s = i.supplier_id != null ? supById.get(Number(i.supplier_id)) : null;
+          return {
+            name: i.name, unit: i.unit, quantity: i.quantity, min_quantity: i.min_quantity,
+            cost_per_unit: i.cost_per_unit,
+            stock_value: money(Number(i.quantity) * Number(i.cost_per_unit)),
+            supplier: s ? s.name : '-',
+          };
+        });
       return { title: 'Inventory Report', range: { label: 'Current stock' }, rows, columns: ['name', 'unit', 'quantity', 'min_quantity', 'cost_per_unit', 'stock_value', 'supplier'] };
     }
     case 'staff': {
       const range = periodRange(req.query.period, req.query.from, req.query.to);
-      const rows = db.prepare(`SELECT u.name, u.role, COUNT(o.id) orders_handled, COALESCE(SUM(CASE WHEN o.status='completed' THEN o.total END),0) revenue FROM users u LEFT JOIN orders o ON o.waiter_id = u.id AND date(o.created_at) >= date(?) AND date(o.created_at) <= date(?) WHERE u.role IN ('waiter','manager','cashier') GROUP BY u.id ORDER BY revenue DESC`).all(range.from, range.to);
+      const rows = all.users
+        .filter((u) => ['waiter', 'manager', 'cashier'].includes(u.role))
+        .map((u) => {
+          const mine = all.orders.filter((o) => Number(o.waiter_id) === Number(u.id) && inRange(range, o.created_at));
+          return {
+            name: u.name, role: u.role, orders_handled: mine.length,
+            revenue: money(mine.filter((o) => o.status === 'completed').reduce((s, o) => s + Number(o.total), 0)),
+          };
+        })
+        .sort((a, b) => b.revenue - a.revenue);
       return { title: 'Staff Performance Report', range, rows, columns: ['name', 'role', 'orders_handled', 'revenue'] };
     }
     case 'daily':
@@ -276,19 +496,20 @@ async function buildReport(type, req) {
     case 'yearly':
     default: {
       const range = periodRange(type === 'daily' ? 'daily' : type === 'weekly' ? 'weekly' : type === 'monthly' ? 'monthly' : 'yearly', req.query.from, req.query.to);
-      const { where, params } = rangeWhere(range);
-      const rows = db.prepare(`SELECT date(o.created_at) day, COUNT(*) orders, COALESCE(SUM(o.total),0) revenue, COALESCE(SUM(o.tax),0) tax FROM orders o WHERE ${where.join(' AND ')} GROUP BY day ORDER BY day`).all(...params);
-      return { title: `${type[0].toUpperCase() + type.slice(1)} Sales Report`, range, rows, columns: ['day', 'orders', 'revenue', 'tax'] };
+      return {
+        title: `${type[0].toUpperCase() + type.slice(1)} Sales Report`, range,
+        rows: dailySeries(range), columns: ['day', 'orders', 'revenue', 'tax'],
+      };
     }
   }
 }
 
 /** GET /api/reports/export?type=sales&format=xlsx|pdf */
-router.get('/export', requireAuth, requireRole(...VIEW), async (req, res) => {
+router.get('/export', requireAuth, requireRole(...VIEW), ah(async (req, res) => {
   const { type = 'sales', format = 'xlsx' } = req.query;
   const report = await buildReport(type, req);
-  const settings = getSettings();
-  audit(req, 'report_export', `${type}.${format}`);
+  const settings = await getSettings();
+  await audit(req, 'report_export', `${type}.${format}`);
 
   if (format === 'pdf') {
     res.setHeader('Content-Type', 'application/pdf');
@@ -324,7 +545,6 @@ router.get('/export', requireAuth, requireRole(...VIEW), async (req, res) => {
     return;
   }
 
-  // Excel
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet(report.title.slice(0, 31));
   ws.mergeCells('A1:D1');
@@ -342,7 +562,7 @@ router.get('/export', requireAuth, requireRole(...VIEW), async (req, res) => {
     cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
     cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF7C4A21' } };
   });
-  for (const r of rows) ws.addRow(cols.map(c => r[c]));
+  for (const r of rows) ws.addRow(cols.map((c) => r[c]));
   if (report.totals) {
     ws.addRow([]);
     const t = ws.addRow(['TOTALS', report.totals.orders ?? '', report.totals.revenue ?? '', report.totals.tax ?? report.totals.tax_collected ?? '']);
@@ -353,6 +573,6 @@ router.get('/export', requireAuth, requireRole(...VIEW), async (req, res) => {
   res.setHeader('Content-Disposition', `attachment; filename="${type}-report.xlsx"`);
   await wb.xlsx.write(res);
   res.end();
-});
+}));
 
 module.exports = router;

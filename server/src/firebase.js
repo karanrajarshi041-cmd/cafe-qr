@@ -23,9 +23,12 @@ if (!process.env.FIREBASE_PROJECT_ID && process.env.GOOGLE_APPLICATION_CREDENTIA
   }
 }
 
+// The Firestore emulator needs no credentials; production/local use ADC
+// (the service-account key file above, or the Cloud Run service account).
+const useEmulator = Boolean(process.env.FIRESTORE_EMULATOR_HOST);
 initializeApp({
-  credential: applicationDefault(),
-  projectId: process.env.FIREBASE_PROJECT_ID || undefined,
+  credential: useEmulator ? undefined : applicationDefault(),
+  projectId: process.env.FIREBASE_PROJECT_ID || (useEmulator ? 'demo-cafe-qr' : undefined),
   storageBucket: process.env.FIREBASE_STORAGE_BUCKET || undefined,
 });
 

@@ -1,59 +1,56 @@
 /**
  * Menu Management: categories + dishes (full CRUD, bulk ops, recipes, live sync).
+ * Dish images go to Firebase Storage when available (disk fallback locally).
  */
 const express = require('express');
 const path = require('path');
-const fs = require('fs');
 const multer = require('multer');
-const db = require('../db');
+const store = require('../store');
 const { requireAuth, requireRole, audit } = require('../auth');
-const { notify, getSettings, happyHourActive } = require('../util');
 
 const router = express.Router();
+const ah = store.ah;
 
-const UPLOAD_DIR = process.env.UPLOAD_DIR || path.join(__dirname, '..', '..', 'uploads');
-fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-
-const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, UPLOAD_DIR),
-  filename: (req, file, cb) => {
-    const ext = (path.extname(file.originalname) || '.jpg').toLowerCase();
-    cb(null, `dish-${Date.now()}-${Math.random().toString(36).slice(2, 8)}${ext}`);
-  }
-});
 const upload = multer({
-  storage,
+  storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
     if (/^image\/(png|jpe?g|webp|gif|svg\+xml|avif)$/.test(file.mimetype) || file.mimetype === 'image/svg+xml') cb(null, true);
     else cb(new Error('Only image files are allowed (jpg, png, webp, gif, svg)'));
-  }
+  },
 });
 
 const ADMIN_ROLES = ['owner', 'manager'];
-const isJson = (v, fallback) => { try { return JSON.parse(v ?? 'null') ?? fallback; } catch { return fallback; } };
 
-function serializeDish(d) {
+function serializeDish(d, categoryName) {
   if (!d) return d;
   return {
     ...d,
-    addons: isJson(d.addons, []),
-    sizes: isJson(d.sizes, []),
-    category_name: d.category_name || null,
+    addons: store.parseArray(d.addons),
+    sizes: store.parseArray(d.sizes),
+    category_name: d.category_name ?? categoryName ?? null,
     price: Number(d.price),
     discount_price: d.discount_price == null ? null : Number(d.discount_price),
   };
 }
 
-function dishRow(id) {
-  const d = db.prepare(`
-    SELECT d.*, c.name AS category_name FROM dishes d
-    LEFT JOIN categories c ON c.id = d.category_id WHERE d.id = ?`).get(id);
-  return d ? serializeDish(d) : null;
+async function dishRow(id) {
+  const d = await store.getById('dishes', id);
+  if (!d) return null;
+  let categoryName = d.category_name || null;
+  if (categoryName === null && d.category_id != null) {
+    const c = await store.getById('categories', d.category_id);
+    categoryName = c ? c.name : null;
+  }
+  return serializeDish(d, categoryName);
+}
+
+function slugify(name) {
+  return String(name).trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
 }
 
 /** Validate & normalize dish payload shared by create/update. */
-function validateDish(body, { partial = false } = {}) {
+async function validateDish(body, { partial = false } = {}) {
   const errors = [];
   const out = {};
   if (!partial || body.dish_name !== undefined) {
@@ -76,8 +73,11 @@ function validateDish(body, { partial = false } = {}) {
   } else if (body.discount_price === null || body.discount_price === '') out.discount_price = null;
   if (body.category_id !== undefined && body.category_id !== null && body.category_id !== '') {
     const cid = Number(body.category_id);
-    if (!db.prepare('SELECT id FROM categories WHERE id = ?').get(cid)) errors.push('Selected category does not exist');
+    const cat = Number.isFinite(cid) ? await store.getById('categories', cid) : null;
+    if (!cat) errors.push('Selected category does not exist');
     else out.category_id = cid;
+  } else if (body.category_id === null || body.category_id === '') {
+    out.category_id = null;
   }
   if (body.food_type !== undefined) {
     if (!['veg', 'non-veg'].includes(body.food_type)) errors.push('Food type must be veg or non-veg');
@@ -97,18 +97,16 @@ function validateDish(body, { partial = false } = {}) {
     const addons = body.addons;
     if (!Array.isArray(addons)) errors.push('Add-ons must be an array');
     else {
-      const clean = addons.filter(a => a && typeof a.name === 'string' && a.name.trim())
-        .map(a => ({ name: String(a.name).trim().slice(0, 60), price: Math.max(0, Number(a.price) || 0) }));
-      out.addons = JSON.stringify(clean);
+      out.addons = addons.filter((a) => a && typeof a.name === 'string' && a.name.trim())
+        .map((a) => ({ name: String(a.name).trim().slice(0, 60), price: Math.max(0, Number(a.price) || 0) }));
     }
   }
   if (body.sizes !== undefined) {
     const sizes = body.sizes;
     if (!Array.isArray(sizes)) errors.push('Portion sizes must be an array');
     else {
-      const clean = sizes.filter(s => s && typeof s.name === 'string' && s.name.trim())
-        .map(s => ({ name: String(s.name).trim().slice(0, 60), price_delta: Number(s.price_delta) || 0 }));
-      out.sizes = JSON.stringify(clean);
+      out.sizes = sizes.filter((s) => s && typeof s.name === 'string' && s.name.trim())
+        .map((s) => ({ name: String(s.name).trim().slice(0, 60), price_delta: Number(s.price_delta) || 0 }));
     }
   }
   if (body.is_bestseller !== undefined) {
@@ -117,226 +115,249 @@ function validateDish(body, { partial = false } = {}) {
   }
   if (body.spicy_level !== undefined) out.spicy_level = Math.min(3, Math.max(0, Number(body.spicy_level) || 0));
   if (body.calories !== undefined && body.calories !== null && body.calories !== '') out.calories = Number(body.calories) || null;
+  else if (body.calories === null || body.calories === '') out.calories = null;
   if (body.available_from !== undefined) out.available_from = body.available_from || null;
   if (body.available_until !== undefined) out.available_until = body.available_until || null;
   return { errors, values: out };
 }
 
+async function uploadDishImage(file) {
+  const ext = (path.extname(file.originalname) || '.jpg').toLowerCase();
+  const filename = `dish-${Date.now()}-${Math.random().toString(36).slice(2, 8)}${ext}`;
+  return store.uploadBuffer(file.buffer, filename, file.mimetype);
+}
+
+function parseJsonFieldBody(body) {
+  const out = { ...body };
+  for (const key of ['addons', 'sizes']) {
+    if (typeof out[key] === 'string') { try { out[key] = JSON.parse(out[key]); } catch { out[key] = []; } }
+  }
+  return out;
+}
+
 /* ----------------------------- Categories ----------------------------- */
 
 /** GET /api/menu/categories — full list for admin (auth optional so admin UI can preload). */
-router.get('/categories', (req, res) => {
-  const rows = db.prepare(`
-    SELECT c.*, (SELECT COUNT(*) FROM dishes d WHERE d.category_id = c.id AND d.deleted_at IS NULL) AS dish_count
-    FROM categories c ORDER BY c.sort_order, c.id`).all();
+router.get('/categories', ah(async (_req, res) => {
+  const [cats, dishes] = await Promise.all([store.list('categories'), store.list('dishes')]);
+  const counts = new Map();
+  for (const d of dishes) {
+    if (d.deleted_at) continue;
+    if (d.category_id != null) counts.set(Number(d.category_id), (counts.get(Number(d.category_id)) || 0) + 1);
+  }
+  const rows = cats
+    .map((c) => ({ ...c, dish_count: counts.get(Number(c.id)) || 0 }))
+    .sort((a, b) => (Number(a.sort_order) - Number(b.sort_order)) || (Number(a.id) - Number(b.id)));
   res.json(rows);
-});
+}));
 
 /** POST /api/menu/categories */
-router.post('/categories', requireAuth, requireRole(...ADMIN_ROLES), (req, res) => {
+router.post('/categories', requireAuth, requireRole(...ADMIN_ROLES), ah(async (req, res) => {
   const { name, image, sort_order, is_active } = req.body || {};
   if (!name || !String(name).trim()) return res.status(400).json({ error: 'Category name is required' });
-  const slug = String(name).trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
-  try {
-    const info = db.prepare('INSERT INTO categories (name, slug, image, sort_order, is_active) VALUES (?, ?, ?, ?, ?)')
-      .run(String(name).trim(), slug, image || null, Number(sort_order) || 0, is_active === false ? 0 : 1);
-    audit(req, 'category_create', name);
-    res.status(201).json(db.prepare('SELECT * FROM categories WHERE id = ?').get(info.lastInsertRowid));
-  } catch (e) {
-    if (String(e.message).includes('UNIQUE')) return res.status(409).json({ error: 'A category with this name already exists' });
-    throw e;
-  }
-});
+  const slug = slugify(name);
+  const existing = await store.findOneWhere('categories', 'slug', slug);
+  if (existing) return res.status(409).json({ error: 'A category with this name already exists' });
+  const cat = await store.add('categories', {
+    name: String(name).trim(), slug, image: image || null,
+    sort_order: Number(sort_order) || 0,
+    is_active: is_active === false ? 0 : 1,
+    created_at: store.nowISO(),
+  });
+  await audit(req, 'category_create', name);
+  res.status(201).json(cat);
+}));
 
 /** PUT /api/menu/categories/:id */
-router.put('/categories/:id', requireAuth, requireRole(...ADMIN_ROLES), (req, res) => {
-  const cat = db.prepare('SELECT * FROM categories WHERE id = ?').get(req.params.id);
+router.put('/categories/:id', requireAuth, requireRole(...ADMIN_ROLES), ah(async (req, res) => {
+  const cat = await store.getById('categories', req.params.id);
   if (!cat) return res.status(404).json({ error: 'Category not found' });
   const { name, image, sort_order, is_active } = req.body || {};
-  const slug = name ? String(name).trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') : cat.slug;
-  try {
-    db.prepare('UPDATE categories SET name = ?, slug = ?, image = ?, sort_order = ?, is_active = ? WHERE id = ?')
-      .run(name ? String(name).trim() : cat.name, slug, image !== undefined ? image : cat.image,
-        sort_order !== undefined ? Number(sort_order) || 0 : cat.sort_order,
-        is_active !== undefined ? (is_active ? 1 : 0) : cat.is_active, cat.id);
-    audit(req, 'category_update', String(name || cat.name));
-    res.json(db.prepare('SELECT * FROM categories WHERE id = ?').get(cat.id));
-  } catch (e) {
-    if (String(e.message).includes('UNIQUE')) return res.status(409).json({ error: 'A category with this name already exists' });
-    throw e;
-  }
-});
+  const slug = name ? slugify(name) : cat.slug;
+  const clash = await store.findOneWhere('categories', 'slug', slug);
+  if (clash && Number(clash.id) !== Number(cat.id)) return res.status(409).json({ error: 'A category with this name already exists' });
+  const updated = await store.update('categories', cat.id, {
+    name: name ? String(name).trim() : cat.name,
+    slug,
+    image: image !== undefined ? image : cat.image,
+    sort_order: sort_order !== undefined ? Number(sort_order) || 0 : cat.sort_order,
+    is_active: is_active !== undefined ? (is_active ? 1 : 0) : cat.is_active,
+  });
+  await audit(req, 'category_update', String(name || cat.name));
+  res.json(updated);
+}));
 
 /** DELETE /api/menu/categories/:id — dishes keep their history (category set to NULL). */
-router.delete('/categories/:id', requireAuth, requireRole(...ADMIN_ROLES), (req, res) => {
-  const cat = db.prepare('SELECT * FROM categories WHERE id = ?').get(req.params.id);
+router.delete('/categories/:id', requireAuth, requireRole(...ADMIN_ROLES), ah(async (req, res) => {
+  const cat = await store.getById('categories', req.params.id);
   if (!cat) return res.status(404).json({ error: 'Category not found' });
-  const used = db.prepare('SELECT COUNT(*) c FROM orders o JOIN order_items oi ON oi.order_id = o.id JOIN dishes d ON d.id = oi.dish_id WHERE d.category_id = ?').get(cat.id).c;
-  if (used > 0) {
-    db.prepare('UPDATE dishes SET category_id = NULL WHERE category_id = ?').run(cat.id);
-    db.prepare('DELETE FROM categories WHERE id = ?').run(cat.id);
-  } else {
-    db.prepare('DELETE FROM categories WHERE id = ?').run(cat.id);
-  }
-  audit(req, 'category_delete', cat.name);
+  const dishes = await store.findWhere('dishes', 'category_id', Number(cat.id));
+  await Promise.all(dishes.map((d) => store.update('dishes', d.id, { category_id: null, updated_at: store.nowISO() })));
+  await store.remove('categories', cat.id);
+  await audit(req, 'category_delete', cat.name);
   res.json({ message: 'Category deleted' });
-});
+}));
 
 /* ------------------------------- Dishes ------------------------------- */
 
 /** GET /api/menu/dishes — admin list with search/filter/sort. */
-router.get('/dishes', requireAuth, (req, res) => {
+router.get('/dishes', requireAuth, ah(async (req, res) => {
   const { q, category, food_type, availability, min_price, max_price, sort, include_deleted } = req.query;
-  const where = [];
-  const params = [];
-  if (include_deleted !== '1') where.push('d.deleted_at IS NULL');
-  if (q) { where.push('(d.dish_name LIKE ? OR d.description LIKE ?)'); params.push(`%${q}%`, `%${q}%`); }
-  if (category) { where.push('d.category_id = ?'); params.push(Number(category)); }
-  if (food_type) { where.push('d.food_type = ?'); params.push(food_type); }
-  if (availability) { where.push('d.availability_status = ?'); params.push(availability); }
-  if (min_price) { where.push('d.price >= ?'); params.push(Number(min_price)); }
-  if (max_price) { where.push('d.price <= ?'); params.push(Number(max_price)); }
-  const order = { price_asc: 'd.price ASC', price_desc: 'd.price DESC', name: 'd.dish_name ASC', new: 'd.id DESC', prep: 'd.preparation_time ASC' }[sort] || 'd.id DESC';
-  const rows = db.prepare(`
-    SELECT d.*, c.name AS category_name FROM dishes d
-    LEFT JOIN categories c ON c.id = d.category_id
-    ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
-    ORDER BY ${order}`).all(...params);
-  res.json(rows.map(serializeDish));
-});
+  let rows = await store.list('dishes');
+  if (include_deleted !== '1') rows = rows.filter((d) => !d.deleted_at);
+  if (q) {
+    const needle = String(q).toLowerCase();
+    rows = rows.filter((d) => [d.dish_name, d.description].some((v) => v && String(v).toLowerCase().includes(needle)));
+  }
+  if (category) rows = rows.filter((d) => Number(d.category_id) === Number(category));
+  if (food_type) rows = rows.filter((d) => d.food_type === food_type);
+  if (availability) rows = rows.filter((d) => d.availability_status === availability);
+  if (min_price) rows = rows.filter((d) => Number(d.price) >= Number(min_price));
+  if (max_price) rows = rows.filter((d) => Number(d.price) <= Number(max_price));
+  const byIdDesc = (a, b) => Number(b.id) - Number(a.id);
+  const sorters = {
+    price_asc: (a, b) => Number(a.price) - Number(b.price),
+    price_desc: (a, b) => Number(b.price) - Number(a.price),
+    name: (a, b) => String(a.dish_name).localeCompare(String(b.dish_name)),
+    new: byIdDesc,
+    prep: (a, b) => Number(a.preparation_time) - Number(b.preparation_time),
+  };
+  rows.sort(sorters[sort] || byIdDesc);
+  const cats = await store.list('categories');
+  const catById = new Map(cats.map((c) => [Number(c.id), c]));
+  res.json(rows.map((d) => serializeDish(d, d.category_id != null && catById.get(Number(d.category_id)) ? catById.get(Number(d.category_id)).name : null)));
+}));
 
 /** POST /api/menu/dishes — supports multipart image upload or image URL. */
-router.post('/dishes', requireAuth, requireRole(...ADMIN_ROLES), upload.single('image'), (req, res) => {
-  const body = { ...req.body };
-  if (req.file) body.dish_image = `/uploads/${req.file.filename}`;
-  if (typeof body.addons === 'string') { try { body.addons = JSON.parse(body.addons); } catch { body.addons = []; } }
-  if (typeof body.sizes === 'string') { try { body.sizes = JSON.parse(body.sizes); } catch { body.sizes = []; } }
-  const { errors, values } = validateDish(body);
-  if (errors.length) {
-    if (req.file) fs.unlink(path.join(UPLOAD_DIR, req.file.filename), () => {});
-    return res.status(400).json({ error: errors.join('. ') });
-  }
-  const cols = ['dish_name', 'description', 'category_id', 'price', 'discount_price', 'food_type', 'preparation_time',
-    'availability_status', 'addons', 'sizes', 'dish_image', 'is_bestseller', 'spicy_level', 'calories', 'available_from', 'available_until'];
-  const present = cols.filter(c => values[c] !== undefined || (c === 'dish_image' && body.dish_image));
-  if (body.dish_image && values.dish_image === undefined) values.dish_image = body.dish_image;
-  if (!values.availability_status) values.availability_status = 'available';
-  if (values.addons === undefined) values.addons = '[]';
-  if (values.sizes === undefined) values.sizes = '[]';
-  const finalCols = Object.keys(values);
-  const info = db.prepare(`INSERT INTO dishes (${finalCols.join(',')}) VALUES (${finalCols.map(() => '?').join(',')})`)
-    .run(...finalCols.map(c => values[c]));
-  audit(req, 'dish_create', values.dish_name);
-  res.status(201).json(dishRow(info.lastInsertRowid));
-});
+router.post('/dishes', requireAuth, requireRole(...ADMIN_ROLES), upload.single('image'), ah(async (req, res) => {
+  const body = parseJsonFieldBody(req.body || {});
+  const { errors, values } = await validateDish(body);
+  if (errors.length) return res.status(400).json({ error: errors.join('. ') });
+  if (req.file) values.dish_image = await uploadDishImage(req.file);
+  else if (body.dish_image) values.dish_image = body.dish_image;
+  else values.dish_image = null;
+  const doc = {
+    description: '', category_id: null, discount_price: null,
+    food_type: 'veg', preparation_time: 15, availability_status: 'available',
+    addons: [], sizes: [], is_bestseller: 0, spicy_level: 0, calories: null,
+    available_from: null, available_until: null, rating: null, deleted_at: null,
+    ...values,
+    created_at: store.nowISO(),
+    updated_at: store.nowISO(),
+  };
+  const created = await store.add('dishes', doc);
+  await audit(req, 'dish_create', doc.dish_name);
+  res.status(201).json(await dishRow(created.id));
+}));
 
 /** PUT /api/menu/dishes/:id — edit dish (image optional replace). */
-router.put('/dishes/:id', requireAuth, requireRole(...ADMIN_ROLES), upload.single('image'), (req, res) => {
-  const existing = db.prepare('SELECT * FROM dishes WHERE id = ? AND deleted_at IS NULL').get(req.params.id);
-  if (!existing) return res.status(404).json({ error: 'Dish not found' });
-  const body = { ...req.body };
-  if (req.file) body.dish_image = `/uploads/${req.file.filename}`;
-  if (typeof body.addons === 'string') { try { body.addons = JSON.parse(body.addons); } catch { body.addons = []; } }
-  if (typeof body.sizes === 'string') { try { body.sizes = JSON.parse(body.sizes); } catch { body.sizes = []; } }
-  const { errors, values } = validateDish(body, { partial: true });
-  if (errors.length) {
-    if (req.file) fs.unlink(path.join(UPLOAD_DIR, req.file.filename), () => {});
-    return res.status(400).json({ error: errors.join('. ') });
-  }
+router.put('/dishes/:id', requireAuth, requireRole(...ADMIN_ROLES), upload.single('image'), ah(async (req, res) => {
+  const existing = await store.getById('dishes', req.params.id);
+  if (!existing || existing.deleted_at) return res.status(404).json({ error: 'Dish not found' });
+  const body = parseJsonFieldBody(req.body || {});
+  const { errors, values } = await validateDish(body, { partial: true });
+  if (errors.length) return res.status(400).json({ error: errors.join('. ') });
   if (values.discount_price !== undefined && values.discount_price !== null) {
     const price = values.price !== undefined ? values.price : existing.price;
-    if (values.discount_price >= price) {
-      if (req.file) fs.unlink(path.join(UPLOAD_DIR, req.file.filename), () => {});
-      return res.status(400).json({ error: 'Discount price must be lower than the regular price' });
-    }
+    if (values.discount_price >= price) return res.status(400).json({ error: 'Discount price must be lower than the regular price' });
   }
-  const keys = Object.keys(values);
-  if (keys.length) {
-    db.prepare(`UPDATE dishes SET ${keys.map(k => `${k} = ?`).join(', ')}, updated_at = datetime('now') WHERE id = ?`)
-      .run(...keys.map(k => values[k]), existing.id);
+  if (req.file) values.dish_image = await uploadDishImage(req.file);
+  else if (body.dish_image !== undefined) values.dish_image = body.dish_image;
+  if (Object.keys(values).length) {
+    values.updated_at = store.nowISO();
+    await store.update('dishes', existing.id, values);
   }
-  audit(req, 'dish_update', existing.dish_name);
-  res.json(dishRow(existing.id));
-});
+  await audit(req, 'dish_update', existing.dish_name);
+  res.json(await dishRow(existing.id));
+}));
 
 /** PATCH /api/menu/dishes/:id/availability — one-click availability toggle (syncs live). */
-router.patch('/dishes/:id/availability', requireAuth, requireRole(...ADMIN_ROLES), (req, res) => {
+router.patch('/dishes/:id/availability', requireAuth, requireRole(...ADMIN_ROLES), ah(async (req, res) => {
   const { status } = req.body || {};
   const allowed = ['available', 'sold_out', 'temporarily_unavailable', 'hidden'];
   if (!allowed.includes(status)) return res.status(400).json({ error: 'Invalid availability status' });
-  const dish = db.prepare('SELECT * FROM dishes WHERE id = ? AND deleted_at IS NULL').get(req.params.id);
-  if (!dish) return res.status(404).json({ error: 'Dish not found' });
-  db.prepare('UPDATE dishes SET availability_status = ?, updated_at = datetime(\'now\') WHERE id = ?').run(status, dish.id);
-  audit(req, 'dish_availability', `${dish.dish_name} → ${status}`);
-  res.json(dishRow(dish.id));
-});
+  const dish = await store.getById('dishes', req.params.id);
+  if (!dish || dish.deleted_at) return res.status(404).json({ error: 'Dish not found' });
+  await store.update('dishes', dish.id, { availability_status: status, updated_at: store.nowISO() });
+  await audit(req, 'dish_availability', `${dish.dish_name} → ${status}`);
+  res.json(await dishRow(dish.id));
+}));
 
 /** POST /api/menu/dishes/bulk — bulk delete / availability / category change. */
-router.post('/dishes/bulk', requireAuth, requireRole(...ADMIN_ROLES), (req, res) => {
+router.post('/dishes/bulk', requireAuth, requireRole(...ADMIN_ROLES), ah(async (req, res) => {
   const { ids, action, value } = req.body || {};
   if (!Array.isArray(ids) || !ids.length) return res.status(400).json({ error: 'Select at least one dish' });
-  const idList = ids.map(Number).filter(Boolean);
-  const placeholders = idList.map(() => '?').join(',');
-  let message = '';
+  const idList = [...new Set(ids.map(Number).filter(Boolean))];
+  let patch;
+  let verb;
   if (action === 'delete') {
-    const n = db.prepare(`UPDATE dishes SET deleted_at = datetime('now'), updated_at = datetime('now') WHERE id IN (${placeholders}) AND deleted_at IS NULL`).run(...idList).changes;
-    message = `${n} dish(s) deleted`;
+    patch = { deleted_at: store.nowISO(), updated_at: store.nowISO() };
+    verb = 'deleted';
   } else if (action === 'availability') {
     if (!['available', 'sold_out', 'temporarily_unavailable', 'hidden'].includes(value)) return res.status(400).json({ error: 'Invalid availability status' });
-    const n = db.prepare(`UPDATE dishes SET availability_status = ?, updated_at = datetime('now') WHERE id IN (${placeholders}) AND deleted_at IS NULL`).run(value, ...idList).changes;
-    message = `${n} dish(s) updated`;
+    patch = { availability_status: value, updated_at: store.nowISO() };
+    verb = 'updated';
   } else if (action === 'category') {
-    if (!db.prepare('SELECT id FROM categories WHERE id = ?').get(Number(value))) return res.status(400).json({ error: 'Category not found' });
-    const n = db.prepare(`UPDATE dishes SET category_id = ?, updated_at = datetime('now') WHERE id IN (${placeholders}) AND deleted_at IS NULL`).run(Number(value), ...idList).changes;
-    message = `${n} dish(s) moved`;
+    const cat = await store.getById('categories', Number(value));
+    if (!cat) return res.status(400).json({ error: 'Category not found' });
+    patch = { category_id: Number(value), updated_at: store.nowISO() };
+    verb = 'moved';
   } else {
     return res.status(400).json({ error: 'Unknown bulk action' });
   }
-  audit(req, 'dish_bulk', `${action} × ${idList.length}`);
-  res.json({ message });
-});
+  let n = 0;
+  for (const id of idList) {
+    const d = await store.getById('dishes', id);
+    if (d && !d.deleted_at) { await store.update('dishes', id, patch); n++; }
+  }
+  await audit(req, 'dish_bulk', `${action} × ${idList.length}`);
+  res.json({ message: `${n} dish(s) ${verb}` });
+}));
 
 /** DELETE /api/menu/dishes/:id — soft delete (preserves order & billing history). */
-router.delete('/dishes/:id', requireAuth, requireRole(...ADMIN_ROLES), (req, res) => {
-  const dish = db.prepare('SELECT * FROM dishes WHERE id = ? AND deleted_at IS NULL').get(req.params.id);
-  if (!dish) return res.status(404).json({ error: 'Dish not found' });
-  db.prepare('UPDATE dishes SET deleted_at = datetime(\'now\'), updated_at = datetime(\'now\') WHERE id = ?').run(dish.id);
-  audit(req, 'dish_delete', dish.dish_name);
+router.delete('/dishes/:id', requireAuth, requireRole(...ADMIN_ROLES), ah(async (req, res) => {
+  const dish = await store.getById('dishes', req.params.id);
+  if (!dish || dish.deleted_at) return res.status(404).json({ error: 'Dish not found' });
+  await store.update('dishes', dish.id, { deleted_at: store.nowISO(), updated_at: store.nowISO() });
+  await audit(req, 'dish_delete', dish.dish_name);
   res.json({ message: `"${dish.dish_name}" deleted from menu` });
-});
+}));
 
 /** PUT /api/menu/dishes/:id/recipe — ingredient usage per dish serving. */
-router.put('/dishes/:id/recipe', requireAuth, requireRole(...ADMIN_ROLES, 'kitchen'), (req, res) => {
-  const dish = db.prepare('SELECT * FROM dishes WHERE id = ? AND deleted_at IS NULL').get(req.params.id);
-  if (!dish) return res.status(404).json({ error: 'Dish not found' });
+router.put('/dishes/:id/recipe', requireAuth, requireRole(...ADMIN_ROLES, 'kitchen'), ah(async (req, res) => {
+  const dish = await store.getById('dishes', req.params.id);
+  if (!dish || dish.deleted_at) return res.status(404).json({ error: 'Dish not found' });
   const { items } = req.body || {};
   if (!Array.isArray(items)) return res.status(400).json({ error: 'items must be an array' });
-  const tx = db.transaction(() => {
-    db.prepare('DELETE FROM recipes WHERE dish_id = ?').run(dish.id);
-    const ins = db.prepare('INSERT OR REPLACE INTO recipes (dish_id, ingredient_id, quantity) VALUES (?, ?, ?)');
-    for (const it of items) {
-      const ing = db.prepare('SELECT id FROM ingredients WHERE id = ?').get(Number(it.ingredient_id));
-      if (ing && Number(it.quantity) > 0) ins.run(dish.id, ing.id, Number(it.quantity));
-    }
-  });
-  tx();
-  audit(req, 'dish_recipe', dish.dish_name);
+  const old = await store.findWhere('recipes', 'dish_id', Number(dish.id));
+  await Promise.all(old.map((r) => store.remove('recipes', r.id)));
+  const seen = new Set();
+  for (const it of items) {
+    const ing = await store.getById('ingredients', Number(it.ingredient_id));
+    if (!ing || !(Number(it.quantity) > 0) || seen.has(Number(ing.id))) continue;
+    seen.add(Number(ing.id));
+    await store.add('recipes', { dish_id: dish.id, ingredient_id: ing.id, quantity: Number(it.quantity) });
+  }
+  await audit(req, 'dish_recipe', dish.dish_name);
   res.json({ message: 'Recipe saved' });
-});
+}));
 
 /** GET /api/menu/dishes/:id/recipe */
-router.get('/dishes/:id/recipe', requireAuth, (req, res) => {
-  const rows = db.prepare(`
-    SELECT r.*, i.name, i.unit FROM recipes r JOIN ingredients i ON i.id = r.ingredient_id
-    WHERE r.dish_id = ?`).all(req.params.id);
-  res.json(rows);
-});
+router.get('/dishes/:id/recipe', requireAuth, ah(async (req, res) => {
+  const rows = await store.findWhere('recipes', 'dish_id', Number(req.params.id));
+  const out = [];
+  for (const r of rows) {
+    const ing = await store.getById('ingredients', r.ingredient_id);
+    if (ing) out.push({ ...r, name: ing.name, unit: ing.unit });
+  }
+  res.json(out);
+}));
 
 /** GET /api/menu/dishes/:id — single dish detail. */
-router.get('/dishes/:id', requireAuth, (req, res) => {
-  const dish = dishRow(req.params.id);
+router.get('/dishes/:id', requireAuth, ah(async (req, res) => {
+  const dish = await dishRow(req.params.id);
   if (!dish || dish.deleted_at) return res.status(404).json({ error: 'Dish not found' });
   res.json(dish);
-});
+}));
 
 module.exports = router;
