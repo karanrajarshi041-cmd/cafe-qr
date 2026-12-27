@@ -1,78 +1,99 @@
 /**
  * Shared helpers: notifications, socket broadcasts, table status, pricing.
+ * All data access is async (Firestore via store.js).
  */
-const db = require('./db');
+const store = require('./store');
 
 let io = null;
 function setIO(socketIo) { io = socketIo; }
 function getIO() { return io; }
 
 /** Persist a notification and push it to all connected staff dashboards. */
-function notify(type, title, message, data = null) {
-  const info = db.prepare('INSERT INTO notifications (type, title, message, data) VALUES (?, ?, ?, ?)')
-    .run(type, title, message, data ? JSON.stringify(data) : null);
-  const notification = db.prepare('SELECT * FROM notifications WHERE id = ?').get(info.lastInsertRowid);
+async function notify(type, title, message, data = null) {
+  const notification = await store.add('notifications', {
+    type, title, message,
+    data: data || null,
+    is_read: 0,
+    created_at: store.nowISO(),
+  });
   if (io) {
     io.to('staff').emit('notification', notification);
-    io.to('staff').emit('notification:count', { count: unreadCount() });
+    io.to('staff').emit('notification:count', { count: await unreadCount() });
   }
   return notification;
 }
 
-function unreadCount() {
-  return db.prepare('SELECT COUNT(*) c FROM notifications WHERE is_read = 0').get().c;
+async function unreadCount() {
+  const rows = await store.findWhere('notifications', 'is_read', 0);
+  return rows.length;
 }
 
 /** Broadcast order state to staff dashboards and the table's live page. */
-function broadcastOrder(order) {
-  if (!io) return;
-  const full = getOrder(order.id);
+async function broadcastOrder(orderRef) {
+  if (!io || !orderRef) return;
+  const id = typeof orderRef === 'object' ? orderRef.id : orderRef;
+  const full = await getOrder(id);
   if (!full) return;
   io.to('staff').emit('order:update', full);
   if (full.table_token) io.to(`table:${full.table_token}`).emit('order:update', full);
   io.to('staff').emit('orders:changed');
 }
 
-function getOrder(id) {
-  const order = db.prepare(`
-    SELECT o.*, t.table_number, t.token AS table_token,
-      (SELECT GROUP_CONCAT(oi.dish_name || ' x' || oi.qty, ', ') FROM order_items oi WHERE oi.order_id = o.id) AS items_summary
-    FROM orders o LEFT JOIN tables t ON t.id = o.table_id WHERE o.id = ?`).get(id);
+async function getOrder(id) {
+  const order = await store.getById('orders', id);
   if (!order) return null;
-  order.items = db.prepare('SELECT * FROM order_items WHERE order_id = ?').all(order.id);
-  return order;
+  const table = order.table_id ? await store.getById('tables', order.table_id) : null;
+  const items = Array.isArray(order.items) ? order.items : [];
+  return {
+    ...order,
+    table_number: table ? table.table_number : null,
+    table_token: table ? table.token : null,
+    items,
+    items_summary: items.map((i) => `${i.dish_name} x${i.qty}`).join(', '),
+  };
+}
+
+/** The currently open session document for a table, if any. */
+async function findOpenSession(tableId) {
+  const sessions = await store.findWhere('table_sessions', 'table_id', store.toNumericId(tableId));
+  const open = sessions.filter((s) => s.status === 'open');
+  return open.length ? open[open.length - 1] : null;
 }
 
 /** Recompute table occupancy status from its open session. */
-function refreshTableStatus(tableId) {
-  const table = db.prepare('SELECT * FROM tables WHERE id = ?').get(tableId);
+async function refreshTableStatus(tableId) {
+  const table = await store.getById('tables', tableId);
   if (!table) return;
-  const open = db.prepare("SELECT id FROM table_sessions WHERE table_id = ? AND status = 'open'").get(tableId);
+  const open = await findOpenSession(table.id);
   const status = open ? 'occupied' : (table.status === 'reserved' ? 'reserved' : 'available');
   if (status !== table.status) {
-    db.prepare('UPDATE tables SET status = ? WHERE id = ?').run(status, tableId);
-    if (io) io.to('staff').emit('table:update', db.prepare('SELECT * FROM tables WHERE id = ?').get(tableId));
+    const updated = await store.update('tables', tableId, { status });
+    if (io) io.to('staff').emit('table:update', updated);
   }
 }
 
 /** Get (or lazily open) the active session for a table. */
-function getOpenSession(tableId) {
-  let session = db.prepare("SELECT * FROM table_sessions WHERE table_id = ? AND status = 'open' ORDER BY id DESC LIMIT 1").get(tableId);
+async function getOpenSession(tableId) {
+  let session = await findOpenSession(tableId);
   if (!session) {
-    const info = db.prepare("INSERT INTO table_sessions (table_id) VALUES (?)").run(tableId);
-    session = db.prepare('SELECT * FROM table_sessions WHERE id = ?').get(info.lastInsertRowid);
-    db.prepare("UPDATE tables SET status = 'occupied' WHERE id = ?").run(tableId);
-    if (io) io.to('staff').emit('table:update', db.prepare('SELECT * FROM tables WHERE id = ?').get(tableId));
+    session = await store.add('table_sessions', {
+      table_id: store.toNumericId(tableId),
+      status: 'open',
+      opened_at: store.nowISO(),
+      closed_at: null,
+    });
+    const updated = await store.update('tables', tableId, { status: 'occupied' });
+    if (io) io.to('staff').emit('table:update', updated);
   }
   return session;
 }
 
 /** Close a table session (after billing) and free the table. */
-function closeSession(sessionId) {
-  const session = db.prepare('SELECT * FROM table_sessions WHERE id = ?').get(sessionId);
+async function closeSession(sessionId) {
+  const session = await store.getById('table_sessions', sessionId);
   if (!session) return;
-  db.prepare("UPDATE table_sessions SET status = 'closed', closed_at = datetime('now') WHERE id = ?").run(sessionId);
-  refreshTableStatus(session.table_id);
+  await store.update('table_sessions', sessionId, { status: 'closed', closed_at: store.nowISO() });
+  await refreshTableStatus(session.table_id);
 }
 
 /** Happy-hour pricing check against settings. */
@@ -86,16 +107,45 @@ function happyHourActive(settings) {
   return start <= end ? mins >= start && mins <= end : mins >= start || mins <= end;
 }
 
-function getSettings() {
-  let s = db.prepare('SELECT * FROM settings WHERE id = 1').get();
+const SETTINGS_DEFAULTS = {
+  cafe_name: 'Aroma Cafe',
+  tagline: 'Freshly Brewed Happiness',
+  logo: null,
+  address: null, phone: null, email: null,
+  primary_color: '#7c4a21',
+  accent_color: '#d99b2f',
+  currency: 'INR',
+  gst_enabled: 1,
+  gst_percent: 5,
+  service_charge_enabled: 1,
+  service_charge_percent: 5,
+  invoice_footer: 'Thank you for visiting! Please come again.',
+  qr_color: '#3b2314',
+  qr_bg_color: '#ffffff',
+  whatsapp_enabled: 0,
+  whatsapp_number: null,
+  happy_hour_enabled: 0,
+  happy_hour_start: '16:00',
+  happy_hour_end: '18:00',
+  happy_hour_percent: 10,
+  loyalty_percent: 2,
+  table_session_timeout_min: 180,
+  updated_at: null,
+};
+
+async function getSettings() {
+  let s = await store.getById('settings', 1);
   if (!s) {
-    db.prepare('INSERT INTO settings (id) VALUES (1)').run();
-    s = db.prepare('SELECT * FROM settings WHERE id = 1').get();
+    s = await store.setWithId('settings', 1, { ...SETTINGS_DEFAULTS, updated_at: store.nowISO() });
   }
-  return s;
+  return { ...SETTINGS_DEFAULTS, ...s };
 }
 
 /** Round money to 2 decimals. */
 const money = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 
-module.exports = { setIO, getIO, notify, unreadCount, broadcastOrder, getOrder, refreshTableStatus, getOpenSession, closeSession, happyHourActive, getSettings, money };
+module.exports = {
+  setIO, getIO, notify, unreadCount, broadcastOrder, getOrder,
+  findOpenSession, refreshTableStatus, getOpenSession, closeSession,
+  happyHourActive, getSettings, money, SETTINGS_DEFAULTS,
+};

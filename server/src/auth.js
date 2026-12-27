@@ -1,9 +1,10 @@
 /**
  * Authentication & Role-Based Access Control (JWT + bcrypt).
+ * User accounts live in Firestore; password hashes never leave the server.
  */
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
-const db = require('./db');
+const store = require('./store');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'cafe-qr-dev-secret-change-me-in-production';
 const JWT_EXPIRES = process.env.JWT_EXPIRES || '12h';
@@ -11,7 +12,7 @@ const JWT_EXPIRES = process.env.JWT_EXPIRES || '12h';
 const ROLES = ['super_admin', 'owner', 'manager', 'waiter', 'kitchen', 'cashier'];
 
 function hashPassword(plain) { return bcrypt.hashSync(plain, 10); }
-function verifyPassword(plain, hash) { return bcrypt.compareSync(plain, hash); }
+function verifyPassword(plain, hash) { return hash ? bcrypt.compareSync(plain, hash) : false; }
 
 function signToken(user) {
   return jwt.sign({ id: user.id, role: user.role, name: user.name }, JWT_SECRET, { expiresIn: JWT_EXPIRES });
@@ -24,16 +25,16 @@ function publicUser(u) {
 }
 
 /** Attaches req.user when a valid token is present (never rejects). */
-function optionalAuth(req, _res, next) {
-  const header = req.headers.authorization || '';
-  const token = header.startsWith('Bearer ') ? header.slice(7) : null;
-  if (token) {
-    try {
+async function optionalAuth(req, _res, next) {
+  try {
+    const header = req.headers.authorization || '';
+    const token = header.startsWith('Bearer ') ? header.slice(7) : null;
+    if (token) {
       const payload = jwt.verify(token, JWT_SECRET);
-      const user = db.prepare('SELECT * FROM users WHERE id = ? AND is_active = 1').get(payload.id);
-      if (user) req.user = user;
-    } catch (_) { /* invalid token = anonymous */ }
-  }
+      const user = await store.getById('users', payload.id);
+      if (user && user.is_active) req.user = user;
+    }
+  } catch (_) { /* invalid token = anonymous */ }
   next();
 }
 
@@ -53,11 +54,15 @@ function requireRole(...roles) {
 }
 
 /** Write an audit-log entry for sensitive actions. */
-function audit(req, action, details = '') {
+async function audit(req, action, details = '') {
   try {
-    db.prepare('INSERT INTO activity_logs (user_id, action, details, ip) VALUES (?, ?, ?, ?)')
-      .run(req.user ? req.user.id : null, action, typeof details === 'string' ? details : JSON.stringify(details),
-        req.headers['x-forwarded-for'] || req.socket.remoteAddress || '');
+    await store.add('activity_logs', {
+      user_id: req.user ? req.user.id : null,
+      action,
+      details: typeof details === 'string' ? details : JSON.stringify(details),
+      ip: req.headers['x-forwarded-for'] || req.socket.remoteAddress || '',
+      created_at: store.nowISO(),
+    });
   } catch (e) { console.error('audit failed', e.message); }
 }
 

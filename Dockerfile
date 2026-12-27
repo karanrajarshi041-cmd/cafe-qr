@@ -2,8 +2,8 @@
 
 # ---------------------------------------------------------------------------
 # Cafe QR — container build
-# The backend uses Node's built-in `node:sqlite` (no native modules), so there
-# is nothing to compile at install time: pure-JS `npm ci` only.
+# Data lives in Cloud Firestore (Firebase Admin SDK); uploads prefer Firebase
+# Storage with a local-disk fallback. No native modules: pure-JS `npm ci`.
 #
 # IMPORTANT: `server/node_modules` is gitignored, so it is NOT part of the
 # build context. The runtime stage installs dependencies itself from the
@@ -26,7 +26,8 @@ WORKDIR /app
 COPY server/package.json server/package-lock.json ./server/
 RUN cd server && npm ci --omit=dev
 
-# Application code + seed database + uploaded files
+# Application code + committed demo images (legacy cafe.db is kept only as
+# the source for the one-off `npm run migrate:sqlite` import)
 COPY server/src ./server/src
 COPY server/data ./server/data
 COPY server/uploads ./server/uploads
@@ -34,13 +35,10 @@ COPY server/uploads ./server/uploads
 # Built frontend (the server serves client/dist)
 COPY --from=build /build/client/dist ./client/dist
 
-# Persistent-volume mount point (Fly mounts `cafe_data` here; see fly.toml).
-# DATA_DIR=/data and UPLOAD_DIR=/data/uploads come from fly.toml [env], so the
-# database and uploads survive restarts/redeploys. On first boot against an
-# empty volume, db.js copies the seed DB from /app/server/data/cafe.db.
+# Local-disk upload fallback directory (primary uploads go to Firebase Storage;
+# Firestore itself needs no persistent volume)
 RUN mkdir -p /data/uploads
 
 WORKDIR /app/server
 EXPOSE 3001
-# --experimental-sqlite is required for node:sqlite on Node 22
-CMD ["node", "--experimental-sqlite", "src/index.js"]
+CMD ["node", "src/index.js"]

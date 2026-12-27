@@ -6,106 +6,174 @@ const express = require('express');
 const crypto = require('crypto');
 const QRCode = require('qrcode');
 const PDFDocument = require('pdfkit');
-const db = require('../db');
+const store = require('../store');
 const { requireAuth, requireRole, audit } = require('../auth');
-const { notify, getSettings, closeSession, refreshTableStatus } = require('../util');
+const { notify, getSettings, closeSession, refreshTableStatus, findOpenSession } = require('../util');
 
 const router = express.Router();
+const ah = store.ah;
 const MANAGER = ['owner', 'manager'];
 const newToken = () => crypto.randomBytes(16).toString('base64url');
 const baseUrl = (req) => process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`;
 const menuUrl = (req, token) => `${baseUrl(req)}/#/t/${token}`;
 
-function tableFull(t) {
-  const session = db.prepare("SELECT * FROM table_sessions WHERE table_id = ? AND status = 'open' ORDER BY id DESC LIMIT 1").get(t.id);
-  const openOrders = session ? db.prepare(`
-    SELECT o.id, o.order_number, o.status, o.total, o.type, o.created_at,
-      (SELECT COUNT(*) FROM order_items oi WHERE oi.order_id = o.id) AS items
-    FROM orders o WHERE o.session_id = ? ORDER BY o.id`).all(session.id) : [];
-  const openBill = db.prepare(`
-    SELECT b.id, b.bill_number, b.total, b.due, b.status FROM bill_orders bo
-    JOIN bills b ON b.id = bo.bill_id
-    JOIN orders o ON o.id = bo.order_id
-    WHERE o.session_id = ? AND b.status IN ('open','partially_paid') LIMIT 1`).get(session ? session.id : -1);
-  const lastBill = db.prepare('SELECT * FROM bills WHERE table_id = ? ORDER BY id DESC LIMIT 1').get(t.id);
-  return { ...t, session, open_orders: openOrders, open_bill: openBill || null, last_bill: lastBill || null };
+/** SQLite CAST(table_number AS INTEGER) semantics, then lexical. */
+function tableSort(a, b) {
+  const cast = (v) => { const m = String(v).match(/^\s*-?\d+/); return m ? parseInt(m[0], 10) : 0; };
+  return cast(a.table_number) - cast(b.table_number)
+    || String(a.table_number).localeCompare(String(b.table_number));
+}
+
+async function tableFull(t) {
+  const session = await findOpenSession(t.id);
+  let openOrders = [];
+  let openBill = null;
+  if (session) {
+    const rows = await store.findWhere('orders', 'session_id', Number(session.id));
+    openOrders = rows.sort((a, b) => Number(a.id) - Number(b.id)).map((o) => ({
+      id: o.id, order_number: o.order_number, status: o.status, total: o.total,
+      type: o.type, created_at: o.created_at,
+      items: Array.isArray(o.items) ? o.items.length : 0,
+    }));
+    if (openOrders.length) {
+      const sessionOrderIds = new Set(openOrders.map((o) => Number(o.id)));
+      const bills = await store.list('bills');
+      const found = bills.find((b) => ['open', 'partially_paid'].includes(b.status)
+        && (b.orderIds || []).some((oid) => sessionOrderIds.has(Number(oid))));
+      if (found) openBill = {
+        id: found.id, bill_number: found.bill_number, total: found.total, due: found.due, status: found.status,
+      };
+    }
+  }
+  const billsForTable = await store.findWhere('bills', 'table_id', Number(t.id));
+  const lastBill = billsForTable.length ? billsForTable[billsForTable.length - 1] : null;
+  return { ...t, session, open_orders: openOrders, open_bill: openBill, last_bill: lastBill };
 }
 
 /** GET /api/tables — all tables with live occupancy. */
-router.get('/', requireAuth, (req, res) => {
-  const rows = db.prepare('SELECT * FROM tables ORDER BY CAST(table_number AS INTEGER), table_number').all();
-  res.json(rows.map(tableFull));
-});
+router.get('/', requireAuth, ah(async (_req, res) => {
+  const rows = await store.list('tables');
+  rows.sort(tableSort);
+  const out = [];
+  for (const t of rows) out.push(await tableFull(t));
+  res.json(out);
+}));
 
 /** POST /api/tables */
-router.post('/', requireAuth, requireRole(...MANAGER), (req, res) => {
+router.post('/', requireAuth, requireRole(...MANAGER), ah(async (req, res) => {
   const { table_number, seats, area, branch_id, is_active } = req.body || {};
   const num = String(table_number || '').trim();
   if (!num) return res.status(400).json({ error: 'Table number is required' });
   if (num.length > 20) return res.status(400).json({ error: 'Table number must be 20 characters or fewer' });
-  try {
-    const info = db.prepare('INSERT INTO tables (table_number, seats, area, branch_id, is_active, token) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(num, Math.max(1, Number(seats) || 4), area || 'Indoor', branch_id || null, is_active === false ? 0 : 1, newToken());
-    audit(req, 'table_create', num);
-    res.status(201).json(tableFull(db.prepare('SELECT * FROM tables WHERE id = ?').get(info.lastInsertRowid)));
-  } catch (e) {
-    if (String(e.message).includes('UNIQUE')) return res.status(409).json({ error: `Table "${num}" already exists` });
-    throw e;
-  }
-});
+  const clash = await store.findOneWhere('tables', 'table_number', num);
+  if (clash) return res.status(409).json({ error: `Table "${num}" already exists` });
+  const table = await store.add('tables', {
+    table_number: num,
+    seats: Math.max(1, Number(seats) || 4),
+    area: area || 'Indoor',
+    branch_id: branch_id ? Number(branch_id) : null,
+    is_active: is_active === false ? 0 : 1,
+    status: 'available',
+    token: newToken(),
+    created_at: store.nowISO(),
+  });
+  await audit(req, 'table_create', num);
+  res.status(201).json(await tableFull(table));
+}));
 
 /** PUT /api/tables/:id */
-router.put('/:id', requireAuth, requireRole(...MANAGER), (req, res) => {
-  const t = db.prepare('SELECT * FROM tables WHERE id = ?').get(req.params.id);
+router.put('/:id', requireAuth, requireRole(...MANAGER), ah(async (req, res) => {
+  const t = await store.getById('tables', req.params.id);
   if (!t) return res.status(404).json({ error: 'Table not found' });
   const { table_number, seats, area, is_active, branch_id } = req.body || {};
-  try {
-    db.prepare('UPDATE tables SET table_number = ?, seats = ?, area = ?, is_active = ?, branch_id = ? WHERE id = ?')
-      .run(table_number !== undefined ? String(table_number).trim() : t.table_number,
-        seats !== undefined ? Math.max(1, Number(seats) || 1) : t.seats,
-        area !== undefined ? (area || 'Indoor') : t.area,
-        is_active !== undefined ? (is_active ? 1 : 0) : t.is_active,
-        branch_id !== undefined ? (branch_id || null) : t.branch_id, t.id);
-    audit(req, 'table_update', table_number || t.table_number);
-    res.json(tableFull(db.prepare('SELECT * FROM tables WHERE id = ?').get(t.id)));
-  } catch (e) {
-    if (String(e.message).includes('UNIQUE')) return res.status(409).json({ error: 'Table number already exists' });
-    throw e;
-  }
-});
+  const num = table_number !== undefined ? String(table_number).trim() : t.table_number;
+  const clash = await store.findOneWhere('tables', 'table_number', num);
+  if (clash && Number(clash.id) !== Number(t.id)) return res.status(409).json({ error: 'Table number already exists' });
+  await store.update('tables', t.id, {
+    table_number: num,
+    seats: seats !== undefined ? Math.max(1, Number(seats) || 1) : t.seats,
+    area: area !== undefined ? (area || 'Indoor') : t.area,
+    is_active: is_active !== undefined ? (is_active ? 1 : 0) : t.is_active,
+    branch_id: branch_id !== undefined ? (branch_id ? Number(branch_id) : null) : t.branch_id,
+  });
+  await audit(req, 'table_update', table_number || t.table_number);
+  res.json(await tableFull(await store.getById('tables', t.id)));
+}));
 
 /** DELETE /api/tables/:id — deactivates if it has order history, otherwise removes it. */
-router.delete('/:id', requireAuth, requireRole(...MANAGER), (req, res) => {
-  const t = db.prepare('SELECT * FROM tables WHERE id = ?').get(req.params.id);
+router.delete('/:id', requireAuth, requireRole(...MANAGER), ah(async (req, res) => {
+  const t = await store.getById('tables', req.params.id);
   if (!t) return res.status(404).json({ error: 'Table not found' });
-  const used = db.prepare('SELECT COUNT(*) c FROM orders WHERE table_id = ?').get(t.id).c;
-  if (used > 0) {
-    const open = db.prepare("SELECT COUNT(*) c FROM table_sessions WHERE table_id = ? AND status = 'open'").get(t.id).c;
+  const orders = await store.findWhere('orders', 'table_id', Number(t.id));
+  if (orders.length > 0) {
+    const open = await findOpenSession(t.id);
     if (open) return res.status(400).json({ error: 'This table has an active session — settle the bill first' });
-    db.prepare('UPDATE tables SET is_active = 0, status = ? WHERE id = ?').run(t.status === 'reserved' ? 'reserved' : 'available', t.id);
-    audit(req, 'table_deactivate', t.table_number);
+    await store.update('tables', t.id, { is_active: 0, status: t.status === 'reserved' ? 'reserved' : 'available' });
+    await audit(req, 'table_deactivate', t.table_number);
     return res.json({ message: `Table ${t.table_number} deactivated (order history preserved)` });
   }
-  db.prepare('DELETE FROM tables WHERE id = ?').run(t.id);
-  audit(req, 'table_delete', t.table_number);
+  await store.remove('tables', t.id);
+  await audit(req, 'table_delete', t.table_number);
   res.json({ message: `Table ${t.table_number} deleted` });
-});
+}));
 
 /** POST /api/tables/:id/regenerate — new secret token (old QR stops working). */
-router.post('/:id/regenerate', requireAuth, requireRole(...MANAGER), (req, res) => {
-  const t = db.prepare('SELECT * FROM tables WHERE id = ?').get(req.params.id);
+router.post('/:id/regenerate', requireAuth, requireRole(...MANAGER), ah(async (req, res) => {
+  const t = await store.getById('tables', req.params.id);
   if (!t) return res.status(404).json({ error: 'Table not found' });
-  db.prepare('UPDATE tables SET token = ? WHERE id = ?').run(newToken(), t.id);
-  audit(req, 'table_qr_regenerate', t.table_number);
-  const updated = db.prepare('SELECT * FROM tables WHERE id = ?').get(t.id);
-  res.json({ message: 'New QR code generated — the old QR code no longer works', table: tableFull(updated), url: menuUrl(req, updated.token) });
-});
+  const updated = await store.update('tables', t.id, { token: newToken() });
+  await audit(req, 'table_qr_regenerate', t.table_number);
+  res.json({ message: 'New QR code generated — the old QR code no longer works', table: await tableFull(updated), url: menuUrl(req, updated.token) });
+}));
+
+/** GET /api/tables/qr-sheet.pdf — printable sheet with QR codes of ALL active tables. */
+router.get('/qr-sheet.pdf', requireAuth, ah(async (req, res) => {
+  const settings = await getSettings();
+  const tables = (await store.list('tables'))
+    .filter((t) => t.is_active)
+    .sort(tableSort);
+  if (!tables.length) return res.status(400).json({ error: 'No active tables yet' });
+
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', 'attachment; filename="cafe-qr-sheet.pdf"');
+  const doc = new PDFDocument({ size: 'A4', margin: 30, layout: 'portrait' });
+  doc.pipe(res);
+
+  const perPage = 8, cols = 2, cellW = 260, cellH = 330;
+  const qrCache = {};
+  for (const t of tables) {
+    qrCache[t.id] = (await QRCode.toDataURL(menuUrl(req, t.token), { width: 400, margin: 1, color: { dark: settings.qr_color || '#3b2314', light: '#ffffff' } })).split(',')[1];
+  }
+  const drawHeader = () => {
+    doc.fillColor(settings.primary_color || '#3b2314').fontSize(18).font('Helvetica-Bold')
+      .text(`${settings.cafe_name} — Table QR Codes`, 30, 25, { align: 'center', width: 535 });
+    doc.fontSize(9).font('Helvetica').fillColor('#888')
+      .text(`Print date: ${new Date().toLocaleString('en-IN')}`, 30, 48, { align: 'center', width: 535 });
+  };
+  drawHeader();
+  for (let i = 0; i < tables.length; i++) {
+    if (i > 0 && i % perPage === 0) { doc.addPage(); drawHeader(); }
+    const slot = i % perPage;
+    const colIdx = slot % cols, row = Math.floor(slot / cols);
+    const x = 35 + colIdx * (cellW + 25);
+    const y = 75 + row * cellH;
+    doc.roundedRect(x, y, cellW, cellH - 15, 10).fillAndStroke('#fffaf3', '#e0d3bf');
+    const t = tables[i];
+    doc.fillColor('#3b2314').fontSize(20).font('Helvetica-Bold').text(`Table ${t.table_number}`, x, y + 12, { align: 'center', width: cellW });
+    doc.image(Buffer.from(qrCache[t.id], 'base64'), x + (cellW - 190) / 2, y + 45, { width: 190, height: 190 });
+    doc.fontSize(9).font('Helvetica').fillColor('#777')
+      .text(`${t.seats} seats · ${t.area}`, x, y + 245, { align: 'center', width: cellW });
+    doc.fontSize(10).font('Helvetica-Bold').fillColor('#b45309')
+      .text('Scan · Browse · Order', x, y + 262, { align: 'center', width: cellW });
+  }
+  doc.end();
+}));
 
 /** GET /api/tables/:id/qr.png — QR code image for the customer menu. */
-router.get('/:id/qr.png', requireAuth, async (req, res) => {
-  const t = db.prepare('SELECT * FROM tables WHERE id = ?').get(req.params.id);
+router.get('/:id/qr.png', requireAuth, ah(async (req, res) => {
+  const t = await store.getById('tables', req.params.id);
   if (!t) return res.status(404).json({ error: 'Table not found' });
-  const settings = getSettings();
+  const settings = await getSettings();
   const size = Math.min(1024, Math.max(256, Number(req.query.size) || 512));
   try {
     const buf = await QRCode.toBuffer(menuUrl(req, t.token), {
@@ -116,16 +184,17 @@ router.get('/:id/qr.png', requireAuth, async (req, res) => {
     res.setHeader('Content-Disposition', `inline; filename="table-${t.table_number}-qr.png"`);
     res.send(buf);
   } catch (e) { res.status(500).json({ error: 'Failed to generate QR code' }); }
-});
+}));
 
 /** GET /api/tables/:id/qr.pdf — printable branded QR poster for one table. */
-router.get('/:id/qr.pdf', requireAuth, async (req, res) => {
-  const t = db.prepare('SELECT * FROM tables WHERE id = ?').get(req.params.id);
+router.get('/:id/qr.pdf', requireAuth, ah(async (req, res) => {
+  const t = await store.getById('tables', req.params.id);
   if (!t) return res.status(404).json({ error: 'Table not found' });
-  const settings = getSettings();
+  const settings = await getSettings();
   const url = menuUrl(req, t.token);
   const qrDataUrl = await QRCode.toDataURL(url, { width: 600, margin: 1, color: { dark: settings.qr_color || '#3b2314', light: '#ffffff' } });
   const qrBase64 = qrDataUrl.split(',')[1];
+  const logoBuffer = await store.loadLogoBuffer(settings.logo);
 
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `attachment; filename="table-${t.table_number}-qr.pdf"`);
@@ -133,8 +202,8 @@ router.get('/:id/qr.pdf', requireAuth, async (req, res) => {
   doc.pipe(res);
   const cx = 297;
   let topY = 60;
-  if (settings.logo) {
-    try { doc.image(settings.logo, cx - 35, topY, { width: 70 }); topY += 85; } catch (_) {}
+  if (logoBuffer) {
+    try { doc.image(logoBuffer, cx - 35, topY, { width: 70 }); topY += 85; } catch (_) {}
   }
   doc.fillColor(settings.primary_color || '#3b2314').fontSize(26).font('Helvetica-Bold')
     .text(settings.cafe_name, 40, topY, { align: 'center', width: 515 });
@@ -153,184 +222,172 @@ router.get('/:id/qr.pdf', requireAuth, async (req, res) => {
     .text('No app needed — point your camera at the code', 40, boxY + 374, { align: 'center', width: 515 });
   doc.fontSize(8).fillColor('#aaa').text(url, 40, 770, { align: 'center', width: 515 });
   doc.end();
-});
-
-/** GET /api/tables/qr-sheet.pdf — printable sheet with QR codes of ALL active tables. */
-router.get('/qr-sheet.pdf', requireAuth, async (req, res) => {
-  const settings = getSettings();
-  const tables = db.prepare('SELECT * FROM tables WHERE is_active = 1 ORDER BY CAST(table_number AS INTEGER), table_number').all();
-  if (!tables.length) return res.status(400).json({ error: 'No active tables yet' });
-
-  res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', 'attachment; filename="cafe-qr-sheet.pdf"');
-  const doc = new PDFDocument({ size: 'A4', margin: 30, layout: 'portrait' });
-  doc.pipe(res);
-
-  const perPage = 8, cols = 2, cellW = 260, cellH = 330;
-  let index = 0;
-  const qrCache = {};
-  for (const t of tables) {
-    qrCache[t.id] = (await QRCode.toDataURL(menuUrl(req, t.token), { width: 400, margin: 1, color: { dark: settings.qr_color || '#3b2314', light: '#ffffff' } })).split(',')[1];
-  }
-  let pageNum = 0;
-  const drawHeader = () => {
-    doc.fillColor(settings.primary_color || '#3b2314').fontSize(18).font('Helvetica-Bold')
-      .text(`${settings.cafe_name} — Table QR Codes`, 30, 25, { align: 'center', width: 535 });
-    doc.fontSize(9).font('Helvetica').fillColor('#888')
-      .text(`Print date: ${new Date().toLocaleString('en-IN')}`, 30, 48, { align: 'center', width: 535 });
-  };
-  drawHeader();
-  for (let i = 0; i < tables.length; i++) {
-    if (i > 0 && i % perPage === 0) { doc.addPage(); pageNum++; drawHeader(); }
-    const slot = i % perPage;
-    const col = slot % cols, row = Math.floor(slot / cols);
-    const x = 35 + col * (cellW + 25);
-    const y = 75 + row * cellH;
-    doc.roundedRect(x, y, cellW, cellH - 15, 10).fillAndStroke('#fffaf3', '#e0d3bf');
-    const t = tables[i];
-    doc.fillColor('#3b2314').fontSize(20).font('Helvetica-Bold').text(`Table ${t.table_number}`, x, y + 12, { align: 'center', width: cellW });
-    doc.image(Buffer.from(qrCache[t.id], 'base64'), x + (cellW - 190) / 2, y + 45, { width: 190, height: 190 });
-    doc.fontSize(9).font('Helvetica').fillColor('#777')
-      .text(`${t.seats} seats · ${t.area}`, x, y + 245, { align: 'center', width: cellW });
-    doc.fontSize(10).font('Helvetica-Bold').fillColor('#b45309')
-      .text('Scan · Browse · Order', x, y + 262, { align: 'center', width: cellW });
-  }
-  doc.end();
-});
+}));
 
 /** GET /api/tables/:id/orders — orders for this table (current + recent). */
-router.get('/:id/orders', requireAuth, (req, res) => {
-  const t = db.prepare('SELECT * FROM tables WHERE id = ?').get(req.params.id);
+router.get('/:id/orders', requireAuth, ah(async (req, res) => {
+  const t = await store.getById('tables', req.params.id);
   if (!t) return res.status(404).json({ error: 'Table not found' });
-  const session = db.prepare("SELECT * FROM table_sessions WHERE table_id = ? AND status = 'open' ORDER BY id DESC LIMIT 1").get(t.id);
-  const current = session ? db.prepare('SELECT * FROM orders WHERE session_id = ? ORDER BY id').all(session.id) : [];
-  for (const o of current) o.items = db.prepare('SELECT * FROM order_items WHERE order_id = ?').all(o.id);
-  const history = db.prepare(`
-    SELECT o.*, b.bill_number, b.status AS bill_status FROM orders o
-    LEFT JOIN bill_orders bo ON bo.order_id = o.id LEFT JOIN bills b ON b.id = bo.bill_id
-    WHERE o.table_id = ? AND (o.session_id IS NULL OR o.session_id != ?)
-    ORDER BY o.id DESC LIMIT 25`).all(t.id, session ? session.id : -1);
-  res.json({ table: tableFull(t), current, history });
-});
+  const session = await findOpenSession(t.id);
+  let current = [];
+  if (session) {
+    const rows = await store.findWhere('orders', 'session_id', Number(session.id));
+    current = rows.sort((a, b) => Number(a.id) - Number(b.id));
+  }
+  const bills = await store.list('bills');
+  const billForOrder = new Map();
+  for (const b of bills) for (const oid of b.orderIds || []) billForOrder.set(Number(oid), b);
+  const history = (await store.findWhere('orders', 'table_id', Number(t.id)))
+    .filter((o) => o.session_id == null || Number(o.session_id) !== Number(session ? session.id : -1))
+    .sort((a, b) => Number(b.id) - Number(a.id))
+    .slice(0, 25)
+    .map((o) => {
+      const b = billForOrder.get(Number(o.id));
+      return { ...o, bill_number: b ? b.bill_number : null, bill_status: b ? b.status : null };
+    });
+  res.json({ table: await tableFull(t), current, history });
+}));
 
 /** POST /api/tables/:id/reset — close session & free the table (after billing). */
-router.post('/:id/reset', requireAuth, requireRole(...MANAGER, 'cashier'), (req, res) => {
-  const t = db.prepare('SELECT * FROM tables WHERE id = ?').get(req.params.id);
+router.post('/:id/reset', requireAuth, requireRole(...MANAGER, 'cashier'), ah(async (req, res) => {
+  const t = await store.getById('tables', req.params.id);
   if (!t) return res.status(404).json({ error: 'Table not found' });
-  const session = db.prepare("SELECT * FROM table_sessions WHERE table_id = ? AND status = 'open' ORDER BY id DESC LIMIT 1").get(t.id);
+  const session = await findOpenSession(t.id);
   if (!session) return res.status(400).json({ error: 'This table has no open session' });
-  const openBill = db.prepare(`
-    SELECT b.id, b.bill_number, b.due FROM bill_orders bo JOIN bills b ON b.id = bo.bill_id
-    JOIN orders o ON o.id = bo.order_id WHERE o.session_id = ? AND b.status IN ('open','partially_paid') LIMIT 1`).get(session.id);
+  const sessionOrders = await store.findWhere('orders', 'session_id', Number(session.id));
+  const sessionOrderIds = new Set(sessionOrders.map((o) => Number(o.id)));
+  const bills = await store.list('bills');
+  const openBill = bills.find((b) => ['open', 'partially_paid'].includes(b.status)
+    && (b.orderIds || []).some((oid) => sessionOrderIds.has(Number(oid))));
   if (openBill) return res.status(400).json({ error: `Bill ${openBill.bill_number} is still open (due ₹${openBill.due}) — settle it first` });
-  const activeOrders = db.prepare("SELECT COUNT(*) c FROM orders WHERE session_id = ? AND status NOT IN ('completed','cancelled')").get(session.id).c;
-  if (activeOrders > 0 && !req.body.force) {
+  const activeOrders = sessionOrders.filter((o) => !['completed', 'cancelled'].includes(o.status)).length;
+  if (activeOrders > 0 && !(req.body && req.body.force)) {
     return res.status(400).json({ error: `${activeOrders} order(s) are still in progress. Complete or cancel them first (or force reset).` });
   }
-  closeSession(session.id);
-  audit(req, 'table_reset', t.table_number);
-  notify('table_reset', `Table ${t.table_number} is now available`, 'Session closed', { table_id: t.id });
-  res.json({ message: `Table ${t.table_number} reset and available`, table: tableFull(db.prepare('SELECT * FROM tables WHERE id = ?').get(t.id)) });
-});
+  await closeSession(session.id);
+  await audit(req, 'table_reset', t.table_number);
+  await notify('table_reset', `Table ${t.table_number} is now available`, 'Session closed', { table_id: t.id });
+  res.json({ message: `Table ${t.table_number} reset and available`, table: await tableFull(await store.getById('tables', t.id)) });
+}));
 
 /** POST /api/tables/:id/transfer — move the open session to another table. */
-router.post('/:id/transfer', requireAuth, requireRole(...MANAGER, 'waiter'), (req, res) => {
-  const from = db.prepare('SELECT * FROM tables WHERE id = ?').get(req.params.id);
-  const to = db.prepare('SELECT * FROM tables WHERE id = ?').get(req.body.to_table_id);
+router.post('/:id/transfer', requireAuth, requireRole(...MANAGER, 'waiter'), ah(async (req, res) => {
+  const from = await store.getById('tables', req.params.id);
+  const to = await store.getById('tables', req.body.to_table_id);
   if (!from || !to) return res.status(404).json({ error: 'Table not found' });
-  if (from.id === to.id) return res.status(400).json({ error: 'Choose a different table' });
+  if (Number(from.id) === Number(to.id)) return res.status(400).json({ error: 'Choose a different table' });
   if (!to.is_active) return res.status(400).json({ error: 'Target table is inactive' });
   if (to.status === 'occupied') return res.status(400).json({ error: `Table ${to.table_number} is already occupied` });
-  const session = db.prepare("SELECT * FROM table_sessions WHERE table_id = ? AND status = 'open' ORDER BY id DESC LIMIT 1").get(from.id);
+  const session = await findOpenSession(from.id);
   if (!session) return res.status(400).json({ error: 'Source table has no open session' });
 
-  const tx = db.transaction(() => {
-    db.prepare('UPDATE table_sessions SET table_id = ? WHERE id = ?').run(to.id, session.id);
-    db.prepare('UPDATE orders SET table_id = ? WHERE session_id = ?').run(to.id, session.id);
-    db.prepare('UPDATE bills SET table_id = ? WHERE session_id = ? AND status IN (?, ?)')
-      .run(to.id, session.id, 'open', 'partially_paid');
-    db.prepare("UPDATE tables SET status = 'available' WHERE id = ?").run(from.id);
-    db.prepare("UPDATE tables SET status = 'occupied' WHERE id = ?").run(to.id);
+  const writes = [
+    { type: 'update', ref: store.ref('table_sessions', session.id), data: { table_id: to.id } },
+    { type: 'update', ref: store.ref('tables', from.id), data: { status: 'available' } },
+    { type: 'update', ref: store.ref('tables', to.id), data: { status: 'occupied' } },
+  ];
+  const sessionOrders = await store.findWhere('orders', 'session_id', Number(session.id));
+  for (const o of sessionOrders) writes.push({ type: 'update', ref: store.ref('orders', o.id), data: { table_id: to.id } });
+  const bills = await store.list('bills');
+  for (const b of bills.filter((x) => Number(x.session_id) === Number(session.id) && ['open', 'partially_paid'].includes(x.status))) {
+    writes.push({ type: 'update', ref: store.ref('bills', b.id), data: { table_id: to.id } });
+  }
+  await store.commitWrites(writes);
+
+  await audit(req, 'table_transfer', `${from.table_number} → ${to.table_number}`);
+  await notify('table_transfer', 'Table transferred', `Session moved from ${from.table_number} to ${to.table_number}`, { from: from.id, to: to.id });
+  await refreshTableStatus(from.id);
+  await refreshTableStatus(to.id);
+  res.json({
+    message: `Session transferred to Table ${to.table_number}`,
+    from: await tableFull(await store.getById('tables', from.id)),
+    to: await tableFull(await store.getById('tables', to.id)),
   });
-  tx();
-  audit(req, 'table_transfer', `${from.table_number} → ${to.table_number}`);
-  notify('table_transfer', `Table transferred`, `Session moved from ${from.table_number} to ${to.table_number}`, { from: from.id, to: to.id });
-  refreshTableStatus(from.id); refreshTableStatus(to.id);
-  res.json({ message: `Session transferred to Table ${to.table_number}`, from: tableFull(from), to: tableFull(to) });
-});
+}));
 
 /** PATCH /api/tables/:id/reserve — mark table reserved / confirmed seating. */
-router.patch('/:id/reserve', requireAuth, requireRole(...MANAGER, 'waiter'), (req, res) => {
-  const t = db.prepare('SELECT * FROM tables WHERE id = ?').get(req.params.id);
+router.patch('/:id/reserve', requireAuth, requireRole(...MANAGER, 'waiter'), ah(async (req, res) => {
+  const t = await store.getById('tables', req.params.id);
   if (!t) return res.status(404).json({ error: 'Table not found' });
   const { status } = req.body || {};
   if (!['available', 'reserved'].includes(status)) return res.status(400).json({ error: 'Status must be available or reserved' });
   if (status === 'available' && t.status === 'occupied') return res.status(400).json({ error: 'Table is occupied — settle the session first' });
-  db.prepare('UPDATE tables SET status = ? WHERE id = ?').run(status, t.id);
-  res.json(tableFull(db.prepare('SELECT * FROM tables WHERE id = ?').get(t.id)));
-});
+  await store.update('tables', t.id, { status });
+  res.json(await tableFull(await store.getById('tables', t.id)));
+}));
 
 /* ------------------------------ Reservations ------------------------------ */
 
 /** GET /api/tables/reservations?status= */
-router.get('/reservations', requireAuth, (req, res) => {
+router.get('/reservations', requireAuth, ah(async (req, res) => {
   const { status, date } = req.query;
-  const where = [];
-  const params = [];
-  if (status && status !== 'all') { where.push('r.status = ?'); params.push(status); }
-  if (date) { where.push('date(r.reserved_for) = date(?)'); params.push(date); }
-  const rows = db.prepare(`
-    SELECT r.*, t.table_number FROM reservations r LEFT JOIN tables t ON t.id = r.table_id
-    ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
-    ORDER BY r.reserved_for DESC LIMIT 200`).all(...params);
+  let rows = await store.list('reservations');
+  if (status && status !== 'all') rows = rows.filter((r) => r.status === status);
+  if (date) rows = rows.filter((r) => store.datePart(r.reserved_for) === date);
+  const tables = await store.list('tables');
+  const tableById = new Map(tables.map((t) => [Number(t.id), t]));
+  rows = rows
+    .sort((a, b) => String(b.reserved_for).localeCompare(String(a.reserved_for)))
+    .slice(0, 200)
+    .map((r) => ({ ...r, table_number: r.table_id != null && tableById.get(Number(r.table_id)) ? tableById.get(Number(r.table_id)).table_number : null }));
   res.json(rows);
-});
+}));
 
 /** POST /api/tables/reservations */
-router.post('/reservations', requireAuth, requireRole(...MANAGER, 'waiter'), (req, res) => {
+router.post('/reservations', requireAuth, requireRole(...MANAGER, 'waiter'), ah(async (req, res) => {
   const { customer_name, phone, party_size, reserved_for, table_id, notes } = req.body || {};
   if (!customer_name || !String(customer_name).trim()) return res.status(400).json({ error: 'Customer name is required' });
   if (!reserved_for) return res.status(400).json({ error: 'Reservation date & time is required' });
   if (table_id) {
-    const t = db.prepare('SELECT * FROM tables WHERE id = ?').get(Number(table_id));
+    const t = await store.getById('tables', Number(table_id));
     if (!t) return res.status(400).json({ error: 'Selected table not found' });
     if (Number(party_size || 0) > t.seats) return res.status(400).json({ error: `Table ${t.table_number} seats only ${t.seats}` });
   }
-  const info = db.prepare('INSERT INTO reservations (customer_name, phone, party_size, reserved_for, table_id, notes) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(String(customer_name).trim(), phone || null, Number(party_size) || 2, reserved_for, table_id || null, notes || null);
-  audit(req, 'reservation_create', `${customer_name} @ ${reserved_for}`);
-  notify('reservation', 'New reservation', `${customer_name} · ${party_size || 2} guests · ${new Date(reserved_for).toLocaleString('en-IN')}`, { reservation_id: info.lastInsertRowid });
-  res.status(201).json(db.prepare('SELECT * FROM reservations WHERE id = ?').get(info.lastInsertRowid));
-});
+  const reservation = await store.add('reservations', {
+    customer_name: String(customer_name).trim(),
+    phone: phone || null,
+    party_size: Number(party_size) || 2,
+    reserved_for,
+    table_id: table_id ? Number(table_id) : null,
+    status: 'confirmed',
+    notes: notes || null,
+    created_at: store.nowISO(),
+  });
+  await audit(req, 'reservation_create', `${customer_name} @ ${reserved_for}`);
+  await notify('reservation', 'New reservation', `${customer_name} · ${party_size || 2} guests · ${new Date(reserved_for).toLocaleString('en-IN')}`, { reservation_id: reservation.id });
+  res.status(201).json(reservation);
+}));
 
 /** PUT /api/tables/reservations/:id — update status (confirmed/seated/cancelled/completed). */
-router.put('/reservations/:id', requireAuth, requireRole(...MANAGER, 'waiter'), (req, res) => {
-  const r = db.prepare('SELECT * FROM reservations WHERE id = ?').get(req.params.id);
+router.put('/reservations/:id', requireAuth, requireRole(...MANAGER, 'waiter'), ah(async (req, res) => {
+  const r = await store.getById('reservations', req.params.id);
   if (!r) return res.status(404).json({ error: 'Reservation not found' });
   const { status, table_id, notes, reserved_for, party_size } = req.body || {};
   if (status && !['confirmed', 'seated', 'cancelled', 'completed'].includes(status)) {
     return res.status(400).json({ error: 'Invalid reservation status' });
   }
-  db.prepare('UPDATE reservations SET status = ?, table_id = ?, notes = ?, reserved_for = ?, party_size = ? WHERE id = ?')
-    .run(status !== undefined ? status : r.status,
-      table_id !== undefined ? (table_id || null) : r.table_id,
-      notes !== undefined ? notes : r.notes,
-      reserved_for !== undefined ? reserved_for : r.reserved_for,
-      party_size !== undefined ? Number(party_size) : r.party_size, r.id);
+  const updated = await store.update('reservations', r.id, {
+    status: status !== undefined ? status : r.status,
+    table_id: table_id !== undefined ? (table_id ? Number(table_id) : null) : r.table_id,
+    notes: notes !== undefined ? notes : r.notes,
+    reserved_for: reserved_for !== undefined ? reserved_for : r.reserved_for,
+    party_size: party_size !== undefined ? Number(party_size) : r.party_size,
+  });
   if (status === 'seated' && r.table_id) {
-    db.prepare("UPDATE tables SET status = 'reserved' WHERE id = ? AND status = 'available'").run(r.table_id);
+    const t = await store.getById('tables', r.table_id);
+    if (t && t.status === 'available') await store.update('tables', t.id, { status: 'reserved' });
   }
-  audit(req, 'reservation_update', `#${r.id} → ${status || r.status}`);
-  res.json(db.prepare('SELECT * FROM reservations WHERE id = ?').get(r.id));
-});
+  await audit(req, 'reservation_update', `#${r.id} → ${status || r.status}`);
+  res.json(updated);
+}));
 
 /** DELETE /api/tables/reservations/:id */
-router.delete('/reservations/:id', requireAuth, requireRole(...MANAGER), (req, res) => {
-  const r = db.prepare('SELECT * FROM reservations WHERE id = ?').get(req.params.id);
+router.delete('/reservations/:id', requireAuth, requireRole(...MANAGER), ah(async (req, res) => {
+  const r = await store.getById('reservations', req.params.id);
   if (!r) return res.status(404).json({ error: 'Reservation not found' });
-  db.prepare('DELETE FROM reservations WHERE id = ?').run(r.id);
-  audit(req, 'reservation_delete', `#${r.id}`);
+  await store.remove('reservations', r.id);
+  await audit(req, 'reservation_delete', `#${r.id}`);
   res.json({ message: 'Reservation deleted' });
-});
+}));
 
 module.exports = router;
