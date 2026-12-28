@@ -309,8 +309,11 @@ status plus a short hint, e.g.
 }
 ```
 
-`RESOURCE_EXHAUSTED` (daily free write quota) is the usual reason a demo
-deployment starts answering 5xx; `UNAUTHENTICATED` / `PERMISSION_DENIED` mean
+`RESOURCE_EXHAUSTED` — the free (Spark) daily allowance is used up — is the
+usual reason a demo deployment starts answering 5xx (every read fails, so the
+login does too; enable Blaze in *Project settings → Usage and billing* to lift
+the hard stop, the free allowance still applies, or wait for the 08:00 UTC
+reset); `UNAUTHENTICATED` / `PERMISSION_DENIED` mean
 the service-account key was revoked or lacks `Cloud Datastore User`; `NOT_FOUND`
 means `FIREBASE_PROJECT_ID` is wrong. Staff sign-in itself is now resilient: the
 `last_login` + audit write is best-effort, so an exhausted write quota can no
