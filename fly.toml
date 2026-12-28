@@ -2,18 +2,19 @@
 #   fly launch   (first time, or just `fly deploy` if already configured)
 #   fly deploy
 #
-# The app reads process.env.PORT, so we pin internal_port to 3001 and let Fly
-# set PORT at runtime. The Dockerfile installs Node 22 and launches the server
-# with --experimental-sqlite (needed by Node's built-in node:sqlite).
+# ⚠️  NOTE: Fly.io retired its free tier, so this config is for PAID hosting only.
+# For genuinely FREE hosting use Render or Google Cloud Run instead — see
+# DEPLOY-FREE.md in this repo.
 #
-# ---------------------------------------------------------------------------
-# ONE-TIME SETUP — persistent volume (required once, before first deploy):
-#   fly volumes create cafe_data --size 1 -r iad
-# The volume is mounted at /data and holds the SQLite database + uploads, so
-# data survives restarts and redeploys instead of resetting to the seed DB.
-# On first boot against an empty volume the server copies the committed seed
-# database (see ensureDatabaseFile in server/src/db.js).
-# ---------------------------------------------------------------------------
+# The app is 100% Firestore-backed (firebase-admin SDK): all data lives in Cloud
+# Firestore + Firebase Storage, so there is NO database volume and no
+# node:sqlite dependency. Firestore itself needs no persistent disk. The server
+# just needs the Firebase env vars (FIREBASE_PROJECT_ID, FIREBASE_STORAGE_BUCKET,
+# GOOGLE_APPLICATION_CREDENTIALS) and serves the built React frontend from
+# client/dist on port 3001.
+#
+# Keep a single long-lived instance: Socket.IO needs one instance, and Cloud
+# Firestore provides the shared state across requests.
 app = "cafe-qr"
 primary_region = "iad"
 
@@ -23,16 +24,11 @@ primary_region = "iad"
 [env]
   NODE_ENV = "production"
   PORT = "3001"
-  # Persist database + uploads on the Fly volume (see [mounts] below).
-  DATA_DIR = "/data"
-  UPLOAD_DIR = "/data/uploads"
 
 [http_service]
   internal_port = 3001
   force_https = true
-  # Keep the machine awake: never auto-stop, always keep 1 running. This
-  # prevents the "site is down / takes a minute to load" cold-start after
-  # idle periods. (SQLite needs a single-writer machine anyway.)
+  # Socket.IO needs a persistent instance, so keep the machine awake.
   auto_stop_machines = false
   auto_start_machines = true
   min_machines_running = 1
@@ -43,11 +39,6 @@ primary_region = "iad"
     grace_period = "15s"
     method = "GET"
     path = "/api/health"
-
-# Persistent disk for the database + uploaded images.
-[mounts]
-  source = "cafe_data"
-  destination = "/data"
 
 [[vm]]
   cpu_kind = "shared"

@@ -1,16 +1,21 @@
 # Render.com free-tier blueprint — deploy the whole app with one click.
-# Push this repo to GitHub → Render → New → Blueprint → select the repo.
-# Render reads this file automatically (build + start commands + env).
+#
+# Push this repo to GitHub → https://dashboard.render.com → New → Blueprint →
+# select the repo. Render reads this file automatically (build + start + env).
+# No credit card is required for the free plan.
+#
+# The app is 100% Firestore-backed (firebase-admin SDK), so it needs NO database
+# volume and NO native modules. The only thing you must supply after the first
+# deploy is your Firebase credentials — see DEPLOY-FREE.md → "Option A".
 services:
   - type: web
     name: cafe-qr
     runtime: node
     plan: free
-    # Pin Node 22 — the server uses Node's built-in `node:sqlite`, which needs
-    # the --experimental-sqlite flag that exists on Node 22.x.
-    nodeVersion: "22"
+    # Node 20 LTS — firebase-admin is pure JS, so no --experimental-sqlite flag.
+    nodeVersion: "20"
     # Build: install both apps and compile the React frontend.
-    # The server has NO native dependencies now, so `npm install` is pure JS.
+    # The server has NO native dependencies, so `npm install` is pure JS.
     buildCommand: cd client && npm install && npm run build && cd ../server && npm install
     # Run: start the Express + Socket.IO server (it serves the built frontend too)
     startCommand: cd server && npm start
@@ -20,7 +25,13 @@ services:
         value: 3001 # Render overrides this with its own port automatically
       - key: JWT_SECRET
         generateValue: true # random secret, no need to invent one
-      - key: PUBLIC_URL
-        sync: false # ← after first deploy, set this to https://cafe-qr.onrender.com
       - key: NODE_ENV
         value: production
+      - key: PUBLIC_URL
+        sync: false # ← after first deploy, set this to https://cafe-qr.onrender.com
+      - key: FIREBASE_PROJECT_ID
+        sync: false # your Firebase project id, e.g. cafe-qr-demo
+      - key: FIREBASE_STORAGE_BUCKET
+        sync: false # your Storage bucket, e.g. cafe-qr-demo.firebasestorage.app
+      - key: GOOGLE_APPLICATION_CREDENTIALS
+        sync: false # paste the ENTIRE service-account JSON (the Admin SDK accepts a JSON string directly)
