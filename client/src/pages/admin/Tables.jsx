@@ -54,6 +54,21 @@ export default function TablesPage() {
     catch (e) { toast.error(e.message); }
   };
 
+  const freeAll = async () => {
+    const ok = await confirm({
+      title: 'Make all tables available?',
+      message: 'This closes current table sessions and marks every table available (including reserved ones). Open bills and orders are not deleted — settle them from Billing/KDS.',
+      confirmText: 'Make all available',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      const r = await api.post('/tables/free-all', { force: true });
+      toast.success(r.message);
+      load();
+    } catch (e) { toast.error(e.message); }
+  };
+
   const regenerate = async (t) => {
     const ok = await confirm({
       title: `New QR code for ${t.table_number}?`,
@@ -77,6 +92,9 @@ export default function TablesPage() {
       <PageHeader title="Tables & QR Codes"
         subtitle={`${counts.available} available · ${counts.occupied} occupied · ${counts.reserved} reserved`}
         actions={<>
+          <Button variant="outline" icon={CheckCircle2} disabled={!counts.occupied && !counts.reserved} onClick={freeAll}>
+            Make all available
+          </Button>
           <Button variant="outline" icon={Printer} onClick={() => download('/tables/qr-sheet.pdf', 'cafe-qr-sheet.pdf').catch(e => toast.error(e.message))}>
             Print All QR Sheet
           </Button>
