@@ -59,6 +59,71 @@ router.get('/', requireAuth, ah(async (_req, res) => {
   res.json(out);
 }));
 
+/** POST /api/tables/free-all — close open sessions and mark every table available. */
+router.post('/free-all', requireAuth, requireRole(...MANAGER, 'cashier'), ah(async (req, res) => {
+  const force = !!(req.body && req.body.force);
+  const [allTables, sessions, orders, bills] = await Promise.all([
+    store.list('tables'),
+    store.list('table_sessions'),
+    store.list('orders'),
+    store.list('bills'),
+  ]);
+  const tables = allTables.sort(tableSort);
+
+  const openByTable = new Map();
+  for (const s of sessions.filter((x) => x.status === 'open')) {
+    const key = Number(s.table_id);
+    if (!openByTable.has(key)) openByTable.set(key, []);
+    openByTable.get(key).push(s);
+  }
+
+  if (!force) {
+    const blockers = [];
+    for (const t of tables) {
+      const open = openByTable.get(Number(t.id)) || [];
+      for (const session of open) {
+        const sessionOrders = orders.filter((o) => Number(o.session_id) === Number(session.id));
+        const orderIds = new Set(sessionOrders.map((o) => Number(o.id)));
+        const hasOpenBill = bills.some((b) => ['open', 'partially_paid'].includes(b.status)
+          && (b.orderIds || []).some((oid) => orderIds.has(Number(oid))));
+        const hasActiveOrder = sessionOrders.some((o) => !['completed', 'cancelled'].includes(o.status));
+        if (hasOpenBill || hasActiveOrder) blockers.push(String(t.table_number));
+      }
+    }
+    if (blockers.length) {
+      return res.status(400).json({
+        error: `Table(s) ${blockers.join(', ')} have open bills or active orders. Settle them first, or confirm the force reset.`,
+      });
+    }
+  }
+
+  const now = store.nowISO();
+  const writes = [];
+  let closedSessions = 0;
+  let freedTables = 0;
+  for (const t of tables) {
+    const open = openByTable.get(Number(t.id)) || [];
+    for (const session of open) {
+      writes.push({ type: 'update', ref: store.ref('table_sessions', session.id), data: { status: 'closed', closed_at: now } });
+      closedSessions += 1;
+    }
+    if (t.status !== 'available') {
+      writes.push({ type: 'update', ref: store.ref('tables', t.id), data: { status: 'available' } });
+    }
+    if (open.length || t.status !== 'available') freedTables += 1;
+  }
+  await store.commitWrites(writes);
+  await audit(req, 'tables_free_all', `${freedTables} table(s) freed, ${closedSessions} session(s) closed${force ? ' (force)' : ''}`);
+  await notify('table_reset', 'All tables are now available', `${freedTables} table(s) freed · ${closedSessions} session(s) closed`, { tables: freedTables, sessions: closedSessions });
+  res.json({
+    message: 'All tables are now available',
+    total_tables: tables.length,
+    available_tables: tables.length,
+    freed_tables: freedTables,
+    closed_sessions: closedSessions,
+  });
+}));
+
 /** POST /api/tables */
 router.post('/', requireAuth, requireRole(...MANAGER), ah(async (req, res) => {
   const { table_number, seats, area, branch_id, is_active } = req.body || {};
