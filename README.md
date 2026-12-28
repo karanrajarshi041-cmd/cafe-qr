@@ -155,7 +155,8 @@ Copy `.env.example` → `server/.env`:
 | `PUBLIC_URL` | auto | Origin baked into QR codes (set to your https domain) |
 | `CORS_ORIGIN` | reflect | Comma-separated allowed origins |
 | `FIREBASE_PROJECT_ID` | from key file | Firestore project (`cafe-qr-73ee8`) |
-| `GOOGLE_APPLICATION_CREDENTIALS` | `server/secrets/firebase-admin.json` | Service-account key (local dev only; Cloud Run uses its attached service account) |
+| `GOOGLE_APPLICATION_CREDENTIALS` | `server/secrets/firebase-admin.json` | Service-account key **file path** (local dev; on Render use a Secret File, e.g. `/etc/secrets/firebase-admin.json`). A raw JSON string here is also accepted |
+| `GOOGLE_APPLICATION_CREDENTIALS_JSON` | — | Service-account key as raw JSON — the way to pass it on Render (see `DEPLOY-FREE.md`) |
 | `FIREBASE_STORAGE_BUCKET` | auto | Uploads bucket, e.g. `cafe-qr-73ee8.firebasestorage.app` |
 | `UPLOAD_DIR` | `server/uploads` | Local fallback + committed demo dish images |
 | `CLIENT_DIST` | `client/dist` | Built UI served by Express |
@@ -264,8 +265,11 @@ gcloud run deploy cafe-qr-api --source . --region asia-south1 --port 3001 \
 ```
 
 (Cloud Run needs the Blaze plan + a billing account. Attach a service account with
-Firestore/Storage access instead of shipping a key file.) The legacy Fly/Render configs
-remain in the repo but target the old SQLite setup.
+Firestore/Storage access instead of shipping a key file.)
+**Easiest free demo: Render** — `render.yaml` in the repo root is a working one-click
+Blueprint (Node is pinned via the `NODE_VERSION` env var / `.node-version`, *not* a
+`nodeVersion:` key, which Render's blueprint spec does not have). Full phone-friendly
+steps: [`DEPLOY-FREE.md`](DEPLOY-FREE.md).
 
 1. `npm run build` in `client/`, then run `server/` with `npm start` (or PM2/forever).
 2. Set `PUBLIC_URL=https://your-domain` **before** printing QR codes so they encode

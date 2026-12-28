@@ -1,26 +1,54 @@
 # Render.com free-tier blueprint — deploy the whole app with one click.
 # Push this repo to GitHub → Render → New → Blueprint → select the repo.
 # Render reads this file automatically (build + start commands + env).
+#
+# FIX (2026-12-28): this file previously had a top-level
+#   nodeVersion: "22"
+# which is NOT a Blueprint field — Render rejected the whole blueprint with
+#   "field nodeVersion not found in type file.Service"
+# and nothing was deployed. Render takes the Node version from (in order):
+# the NODE_VERSION env var, a `.node-version` file, `.nvmrc`, or
+# package.json `engines`. We use the first two below (.node-version = "22"
+# also sits in the repo root), so there is no `nodeVersion:` key any more.
 services:
   - type: web
     name: cafe-qr
     runtime: node
     plan: free
-    # Pin Node 22 — the server uses Node's built-in `node:sqlite`, which needs
-    # the --experimental-sqlite flag that exists on Node 22.x.
-    nodeVersion: "22"
+    # Singapore = closest Render region to India (default Oregon adds ~200ms).
+    # Region is fixed at creation and cannot be changed afterwards, so it
+    # must be set here before the first apply.
+    region: singapore
     # Build: install both apps and compile the React frontend.
-    # The server has NO native dependencies now, so `npm install` is pure JS.
+    # The server has NO native dependencies, so `npm install` is pure JS.
     buildCommand: cd client && npm install && npm run build && cd ../server && npm install
-    # Run: start the Express + Socket.IO server (it serves the built frontend too)
+    # Run: start the Express + Socket.IO server (it serves the built frontend too).
+    # Do NOT set PORT yourself — Render injects it (the server reads it).
     startCommand: cd server && npm start
     healthCheckPath: /api/health
     envVars:
-      - key: PORT
-        value: 3001 # Render overrides this with its own port automatically
-      - key: JWT_SECRET
-        generateValue: true # random secret, no need to invent one
-      - key: PUBLIC_URL
-        sync: false # ← after first deploy, set this to https://cafe-qr.onrender.com
+      # ── Node version pin (replaces the invalid `nodeVersion:` field) ──
+      - key: NODE_VERSION
+        value: "22"
       - key: NODE_ENV
         value: production
+      - key: JWT_SECRET
+        generateValue: true # random secret, no need to invent one
+      # ── Firebase (Firestore database + Storage). Values are NOT in git;
+      # ── fill them in when Render prompts during blueprint setup, or later
+      # ── in Dashboard → cafe-qr → Environment. See DEPLOY-FREE.md.
+      - key: FIREBASE_PROJECT_ID
+        sync: false # e.g. cafe-qr-30237  (the project in your Firebase console)
+      - key: FIREBASE_STORAGE_BUCKET
+        sync: false # e.g. cafe-qr-30237.firebasestorage.app
+      # Paste the ENTIRE contents of your service-account JSON
+      # (server/secrets/firebase-admin.json / the Downloads key file) here.
+      # server/src/firebase.js parses this JSON string directly — the old
+      # code treated it as a file path and crashed on Render.
+      # Alternative: Dashboard → Environment → Secret Files, add the key as
+      # a secret file named firebase-admin.json and instead set
+      # GOOGLE_APPLICATION_CREDENTIALS=/etc/secrets/firebase-admin.json
+      - key: GOOGLE_APPLICATION_CREDENTIALS_JSON
+        sync: false
+      - key: PUBLIC_URL
+        sync: false # ← after first deploy, set this to your https://cafe-qr-*.onrender.com URL
