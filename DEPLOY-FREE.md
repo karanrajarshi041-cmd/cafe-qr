@@ -92,6 +92,24 @@ gcloud run deploy cafe-qr --source . --region $REGION --port 3001 \
 - **Customer view:** Tables & QR → pick a table → **QR Code** → open `https://<your-domain>/#/t/<token>` (or scan the printed QR)
 - **Refresh the demo anytime:** Settings → System → **Reset demo data** regenerates 30 days of fresh demo history (menu/staff/settings are kept).
 
+## Deploy your own copy (fork owners & collaborators)
+
+If you received this repo through a pull request, a fork, or as a collaborator and
+want your **own** live link (instead of reusing the original deployer's URL):
+
+1. Complete **Step 0** above to create your own free Firebase **Spark** project
+   (Firestore + Storage). The database is per-project, so you start with an empty
+   cafe — run `npm run seed` (Step 1) to populate 30 days of demo data.
+2. Pick **Option A (Render)** or **Option B (Cloud Run)** and follow it verbatim.
+   Every file the deploy needs (`render.yaml`, `firebase.json`, `firestore.rules`,
+   `storage.rules`) is already in this repo, so no extra setup is required.
+3. Paste your three Firebase env vars (`FIREBASE_PROJECT_ID`,
+   `FIREBASE_STORAGE_BUCKET`, `GOOGLE_APPLICATION_CREDENTIALS`) into the host,
+   deploy once, then set `PUBLIC_URL` and redeploy so QR codes encode your domain.
+
+You do **not** need the original deployer's credentials — the Firebase connection is
+defined by config in the repo; only the secrets live in your own hosting dashboard.
+
 ## Security checklist before sharing publicly
 
 - [ ] `JWT_SECRET` is a strong random value (Render auto-generates it; Cloud Run command above does too)
