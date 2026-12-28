@@ -4,6 +4,9 @@
   "description": "Smart Cafe Table QR Menu & Ordering Management System - Backend API",
   "main": "src/index.js",
   "type": "commonjs",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
