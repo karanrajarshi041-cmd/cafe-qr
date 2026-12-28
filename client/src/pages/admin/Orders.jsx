@@ -54,8 +54,7 @@ export default function Orders() {
     api.get(`/orders?${params}`).then(setOrders).catch(e => toast.error(e.message)).finally(() => setLoading(false));
   }, [history, q, typeFilter, toast]);
 
-  useEffect(() => { const t = setTimeout(load, q ? 250 : 0); return () => clearTimeout(t); }, [load]);
-  useEffect(() => { load(); }, [load, events]);
+  useEffect(() => { const t = setTimeout(load, q ? 250 : 0); return () => clearTimeout(t); }, [load, events]);
   useEffect(() => { api.get('/staff/waiters/list').then(setWaiters).catch(() => {}); }, []);
   useEffect(() => { const i = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(i); }, []);
 

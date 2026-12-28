@@ -13,7 +13,7 @@ const { Server } = require('socket.io');
 const jwt = require('jsonwebtoken');
 
 const store = require('./store');
-const { JWT_SECRET, optionalAuth } = require('./auth');
+const { JWT_SECRET, optionalAuth, getCachedUser } = require('./auth');
 const { setIO, unreadCount, getOrder } = require('./util');
 
 const PORT = Number(process.env.PORT) || 3001;
@@ -87,7 +87,7 @@ io.use(async (socket, next) => {
     const token = socket.handshake.auth && socket.handshake.auth.token;
     if (token) {
       const payload = jwt.verify(token, JWT_SECRET);
-      const user = await store.getById('users', payload.id);
+      const user = await getCachedUser(payload.id);
       if (user && user.is_active) {
         socket.data.user = { id: user.id, name: user.name, role: user.role };
       }

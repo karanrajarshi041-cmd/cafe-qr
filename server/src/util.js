@@ -133,7 +133,12 @@ const SETTINGS_DEFAULTS = {
   updated_at: null,
 };
 
+let settingsCache = null; // { value, expires }
+
+function invalidateSettings() { settingsCache = null; }
+
 async function getSettings() {
+  if (settingsCache && Date.now() < settingsCache.expires) return { ...settingsCache.value };
   let s = await store.getById('settings', 1);
   if (!s) {
     s = await store.setWithId('settings', 1, { ...SETTINGS_DEFAULTS, updated_at: store.nowISO() });
@@ -149,7 +154,8 @@ async function getSettings() {
       .replace(/AROMA CAFE/g, 'G.D. & CO. CAFE')
       .replace(/Aroma Cafe/g, SETTINGS_DEFAULTS.cafe_name);
   }
-  return merged;
+  settingsCache = { value: merged, expires: Date.now() + 60000 };
+  return { ...merged };
 }
 
 /** Round money to 2 decimals. */
@@ -158,5 +164,5 @@ const money = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 module.exports = {
   setIO, getIO, notify, unreadCount, broadcastOrder, getOrder,
   findOpenSession, refreshTableStatus, getOpenSession, closeSession,
-  happyHourActive, getSettings, money, SETTINGS_DEFAULTS,
+  happyHourActive, getSettings, invalidateSettings, money, SETTINGS_DEFAULTS,
 };

@@ -213,6 +213,57 @@ async function findArrayContains(collection, field, value) {
   return sortByIdAsc(snap.docs.map(parseSnap).filter(Boolean));
 }
 
+/**
+ * Targeted queries (read optimisation). Firestore bills per document
+ * returned, so querying only matching docs costs far less than list().
+ * Each helper uses a SINGLE field (equality / in / one range / orderBy),
+ * which is served by Firestore's automatic single-field indexes — no
+ * composite index definitions needed.
+ */
+async function findWhereIn(collection, field, values) {
+  const vals = [...new Set((values || []).filter((v) => v !== undefined && v !== null))];
+  if (!vals.length) return [];
+  const out = [];
+  for (let i = 0; i < vals.length; i += 30) {
+    const snap = await col(collection).where(field, 'in', vals.slice(i, i + 30)).get();
+    out.push(...snap.docs.map(parseSnap).filter(Boolean));
+  }
+  return sortByIdAsc(out);
+}
+
+/**
+ * Docs where field >= gteValue (if given) and field < ltValue (if given),
+ * optionally ordered/limited — all on the SAME field, so no composite
+ * index is required. String date bounds ('YYYY-MM-DD') work for both ISO
+ * ('YYYY-MM-DDTHH:mm:ss.sssZ') and SQLite ('YYYY-MM-DD HH:mm:ss') values
+ * because both sort lexicographically by date first.
+ */
+async function queryRange(collection, field, gteValue = null, ltValue = null, opts = {}) {
+  let q = col(collection);
+  if (field) {
+    if (gteValue !== null && gteValue !== undefined) q = q.where(field, '>=', gteValue);
+    if (ltValue !== null && ltValue !== undefined) q = q.where(field, '<', ltValue);
+  }
+  if (opts.orderByField) q = q.orderBy(opts.orderByField, opts.orderDirection || 'asc');
+  if (opts.limit) q = q.limit(opts.limit);
+  const snap = await q.get();
+  return snap.docs.map(parseSnap).filter(Boolean);
+}
+
+/** Count docs where field == value via a count aggregation (billed ~1 read/1000 docs). */
+async function countWhere(collection, field, value) {
+  const snap = await col(collection).where(field, '==', value).count().get();
+  return snap.data().count;
+}
+
+/** Fetch many docs by id in one round trip (still 1 billed read per doc found). */
+async function getMany(collection, ids) {
+  const uniq = [...new Set((ids || []).filter((v) => v !== null && v !== undefined && v !== ''))];
+  if (!uniq.length) return [];
+  const snaps = await db.getAll(...uniq.map((id) => ref(collection, id)));
+  return snaps.map(parseSnap).filter(Boolean);
+}
+
 /** Delete every document in a collection (batched, <=450 writes per commit). */
 async function deleteAll(collection) {
   const snap = await col(collection).get();
@@ -296,6 +347,7 @@ module.exports = {
   clean, parseSnap, toNumericId, nowISO, todayISO, datePart, toDate, parseArray, parseObject,
   reserveIds, setEntityCounter, getEntityCounter, nextNumber, setNumberCounter, getNumberCounter,
   getById, setWithId, add, update, remove, list, findWhere, findOneWhere, findArrayContains,
+  findWhereIn, queryRange, countWhere, getMany,
   deleteAll, commitWrites, sortByIdAsc,
   uploadBuffer, loadLogoBuffer, ah,
 };

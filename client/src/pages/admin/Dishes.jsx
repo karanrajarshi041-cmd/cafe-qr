@@ -44,9 +44,8 @@ export default function Dishes() {
       .finally(() => setLoading(false));
   }, [q, filters, toast]);
 
-  useEffect(() => { const t = setTimeout(load, q ? 250 : 0); return () => clearTimeout(t); }, [load, q]);
+  useEffect(() => { const t = setTimeout(load, q ? 250 : 0); return () => clearTimeout(t); }, [load, q, events]);
   useEffect(() => { api.get('/menu/categories').then(setCategories).catch(() => {}); }, []);
-  useEffect(() => { load(); }, [load, events]);
 
   // deep-link from dashboard low-stock etc: ?new=1 opens create form
   useEffect(() => { if (searchParams.get('new') === '1') setEditing(emptyDish); }, [searchParams]);

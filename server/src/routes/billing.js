@@ -20,6 +20,21 @@ async function currencySymbol() {
 }
 const CUR = currencySymbol; // async now; call sites await it
 
+/**
+ * Refunds belonging to a bill, fetched with targeted queries instead of
+ * listing the whole refunds collection. Union of (bill_id == bill) and
+ * (payment_id in the bill's payments) — identical set to filtering the
+ * full list, including legacy refunds without a bill_id.
+ */
+async function refundsForBill(billId, payments) {
+  const byBill = await store.findWhere('refunds', 'bill_id', Number(billId));
+  const paymentIds = [...new Set((payments || []).map((p) => Number(p.id)).filter((v) => Number.isFinite(v)))];
+  const byPayment = paymentIds.length ? await store.findWhereIn('refunds', 'payment_id', paymentIds) : [];
+  const byId = new Map();
+  for (const r of [...byBill, ...byPayment]) byId.set(Number(r.id), r);
+  return [...byId.values()];
+}
+
 /** Recompute bill totals from its orders + discount. */
 async function recomputeBill(billId) {
   const bill = await store.getById('bills', billId);
@@ -63,11 +78,8 @@ async function recomputeBill(billId) {
 
   const payments = await store.findWhere('payments', 'bill_id', Number(bill.id));
   const paidGross = money(payments.filter((p) => ['success', 'refunded'].includes(p.status)).reduce((s, p) => s + Number(p.amount), 0));
-  const paymentIds = new Set(payments.map((p) => Number(p.id)));
-  const allRefunds = paymentIds.size ? await store.list('refunds') : [];
-  // Refunds carry bill_id directly; fall back to payment linkage for legacy imports.
-  const refunded = money(allRefunds.filter((r) => Number(r.bill_id) === Number(bill.id) || paymentIds.has(Number(r.payment_id)))
-    .reduce((s, r) => s + Number(r.amount), 0));
+  const billRefunds = await refundsForBill(bill.id, payments);
+  const refunded = money(billRefunds.reduce((s, r) => s + Number(r.amount), 0));
   const netPaid = money(paidGross - refunded);
   const due = money(Math.max(0, total - netPaid));
   const status = netPaid <= 0 ? 'open' : (due <= 0.009 ? 'paid' : 'partially_paid');
@@ -95,10 +107,9 @@ async function billFull(id) {
   }
   const payments = (await store.findWhere('payments', 'bill_id', Number(bill.id)))
     .sort((a, b) => Number(a.id) - Number(b.id));
-  const paymentIds = new Set(payments.map((p) => Number(p.id)));
-  const refundsAll = await store.list('refunds');
+  const refundsAll = await refundsForBill(bill.id, payments);
   const refunds = [];
-  for (const r of refundsAll.filter((x) => Number(x.bill_id) === Number(bill.id) || paymentIds.has(Number(x.payment_id)))
+  for (const r of refundsAll
     .sort((a, b) => Number(a.id) - Number(b.id))) {
     const u = r.authorized_by ? await store.getById('users', r.authorized_by) : null;
     refunds.push({ ...r, authorized_by_name: u ? u.name : null });
@@ -120,14 +131,37 @@ async function openBillOrderMap(excludeBillId = null) {
 
 /* ------------------------------- Queries ------------------------------- */
 
+function nextDay(dateStr) {
+  const d = new Date(`${dateStr}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+}
+
 /** GET /api/bills/cash-closing?date= — daily cash closing report. */
 router.get('/cash-closing', requireAuth, requireRole(...BILLER_ROLES, 'manager'), ah(async (req, res) => {
   const date = req.query.date || store.todayISO();
-  const [payments, refunds, bills] = await Promise.all([
-    store.list('payments'), store.list('refunds'), store.list('bills'),
+  const tomorrow = nextDay(date);
+  // Date-bounded queries instead of listing payments/refunds/bills in full.
+  const [payments, refunds, paidBillsAll] = await Promise.all([
+    store.queryRange('payments', 'created_at', date, tomorrow),
+    store.queryRange('refunds', 'created_at', date, tomorrow),
+    store.queryRange('bills', 'closed_at', date, tomorrow),
+  ]);
+  const [openCount, partialCount] = await Promise.all([
+    store.countWhere('bills', 'status', 'open'),
+    store.countWhere('bills', 'status', 'partially_paid'),
   ]);
   const paymentById = new Map(payments.map((p) => [Number(p.id), p]));
-  const billIds = new Set(bills.map((b) => Number(b.id)));
+  // Refunds today may reference payments from earlier dates: fetch just those.
+  const missingPaymentIds = [...new Set(refunds.map((r) => Number(r.payment_id)).filter((id) => Number.isFinite(id) && !paymentById.has(id)))];
+  if (missingPaymentIds.length) {
+    const extra = await store.getMany('payments', missingPaymentIds);
+    for (const p of extra) paymentById.set(Number(p.id), p);
+  }
+  // Bill-existence check for today's payments only (was: all bill ids).
+  const billDocs = await store.getMany('bills', [...new Set(payments.map((p) => p.bill_id))]);
+  const billIds = new Set(billDocs.map((b) => Number(b.id)));
+  const bills = paidBillsAll;
 
   const paidMap = new Map();
   let cashIn = 0;
@@ -165,15 +199,23 @@ router.get('/cash-closing', requireAuth, requireRole(...BILLER_ROLES, 'manager')
     cash_in: money(cashIn),
     cash_refunded: money(cashRefund),
     expected_cash_drawer: money(cashIn - cashRefund),
-    opened_bills: bills.filter((b) => ['open', 'partially_paid'].includes(b.status)).length,
+    opened_bills: openCount + partialCount,
   });
 }));
 
 /** GET /api/bills?status=&from=&to= */
 router.get('/', requireAuth, ah(async (req, res) => {
   const { status, from, to, table } = req.query;
-  let rows = await store.list('bills');
-  if (status && status !== 'all') rows = rows.filter((b) => b.status === status);
+  // Single-field targeted query (status OR created_at range) when filters
+  // are present; unfiltered listing only when no filters are given.
+  let rows;
+  if (status && status !== 'all') {
+    rows = await store.findWhere('bills', 'status', status);
+  } else if (from || to) {
+    rows = await store.queryRange('bills', 'created_at', from || null, to ? nextDay(to) : null);
+  } else {
+    rows = await store.list('bills');
+  }
   if (from) rows = rows.filter((b) => store.datePart(b.created_at) >= from);
   if (to) rows = rows.filter((b) => store.datePart(b.created_at) <= to);
   if (table) rows = rows.filter((b) => Number(b.table_id) === Number(table));
@@ -458,16 +500,15 @@ router.post('/:id/pay', requireAuth, requireRole(...BILLER_ROLES), ah(async (req
   if (payAmount <= 0) return res.status(400).json({ error: 'Nothing due on this bill' });
 
   const label = fresh.split_parts > 1 && part ? `Part ${part}/${fresh.split_parts}` : (payAmount < fresh.due ? 'Partial payment' : 'Full payment');
-  let payment = await store.add('payments', {
+  // Reserve the id first so a generated reference can be set in the SAME
+  // write (was: add + a second update for non-cash payments).
+  const paymentId = await store.reserveIds('payments', 1);
+  const payment = await store.setWithId('payments', paymentId, {
     bill_id: bill.id, amount: payAmount, method, status: 'success',
-    reference: reference ? String(reference).slice(0, 80) : null,
+    reference: reference ? String(reference).slice(0, 80)
+      : (method !== 'cash' ? `TXN${Date.now().toString(36).toUpperCase()}${paymentId}` : null),
     label, created_at: store.nowISO(),
   });
-  if (method !== 'cash' && !payment.reference) {
-    payment = await store.update('payments', payment.id, {
-      reference: `TXN${Date.now().toString(36).toUpperCase()}${payment.id}`,
-    });
-  }
 
   const updated = await recomputeBill(bill.id);
   const full = await billFull(bill.id);
@@ -489,38 +530,50 @@ router.post('/:id/pay', requireAuth, requireRole(...BILLER_ROLES), ah(async (req
 
 /** Finalize a fully paid bill: complete orders, close session, loyalty, stock. */
 async function finalizeBill(bill, userId) {
-  const orders = [];
-  for (const oid of bill.orderIds || []) {
-    const o = await store.getById('orders', oid);
-    if (o) orders.push(o);
-  }
-  for (const o of orders) {
-    if (o.status !== 'completed' && o.status !== 'cancelled') {
-      await store.update('orders', o.id, { status: 'completed', updated_at: store.nowISO() });
-      await deductInventory(o.id, userId);
+  const fetched = await store.getMany('orders', bill.orderIds || []);
+  const fetchedById = new Map(fetched.map((o) => [Number(o.id), o]));
+  const orders = (bill.orderIds || []).map((oid) => fetchedById.get(Number(oid))).filter(Boolean);
+
+  const completable = orders.filter((o) => o.status !== 'completed' && o.status !== 'cancelled');
+  if (completable.length) {
+    // One batch for all order completions (was one update per order), then
+    // stock deduction + broadcast per order as before.
+    await store.commitWrites(completable.map((o) => ({
+      type: 'update', ref: store.ref('orders', o.id),
+      data: { status: 'completed', updated_at: store.nowISO() },
+    })));
+    for (const o of completable) {
+      await deductInventory(o.id, userId, o);
       await broadcastOrder({ id: o.id });
     }
   }
-  await store.update('bills', bill.id, { status: 'paid', closed_at: store.nowISO(), updated_at: store.nowISO() });
 
+  // Bill status + coupon usage + customer loyalty updates in ONE batch.
+  const writes = [{
+    type: 'update', ref: store.ref('bills', bill.id),
+    data: { status: 'paid', closed_at: store.nowISO(), updated_at: store.nowISO() },
+  }];
   if (bill.discount_code && !String(bill.discount_code).startsWith('MANUAL')) {
     const c = await store.findOneWhere('coupons', 'code', bill.discount_code);
-    if (c) await store.update('coupons', c.id, { used_count: Number(c.used_count || 0) + 1 });
+    if (c) writes.push({ type: 'update', ref: store.ref('coupons', c.id), data: { used_count: Number(c.used_count || 0) + 1 } });
   }
 
   const settings = await getSettings();
   const customerIds = [...new Set(orders.map((o) => o.customer_id).filter(Boolean))];
   const points = Math.round(Number(bill.total) * Number(settings.loyalty_percent || 0) / 100);
-  for (const cid of customerIds) {
-    const cust = await store.getById('customers', cid);
-    if (!cust) continue;
-    await store.update('customers', cid, {
-      loyalty_points: Number(cust.loyalty_points || 0) + points,
-      total_orders: Number(cust.total_orders || 0) + 1,
-      total_spent: money(Number(cust.total_spent || 0) + Number(bill.total)),
-      last_order_at: store.nowISO(),
+  const custDocs = await store.getMany('customers', customerIds);
+  for (const cust of custDocs) {
+    writes.push({
+      type: 'update', ref: store.ref('customers', cust.id),
+      data: {
+        loyalty_points: Number(cust.loyalty_points || 0) + points,
+        total_orders: Number(cust.total_orders || 0) + 1,
+        total_spent: money(Number(cust.total_spent || 0) + Number(bill.total)),
+        last_order_at: store.nowISO(),
+      },
     });
   }
+  await store.commitWrites(writes);
 
   if (bill.session_id) await closeSession(bill.session_id);
   if (bill.table_id) await refreshTableStatus(bill.table_id);

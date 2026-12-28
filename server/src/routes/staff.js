@@ -4,7 +4,7 @@
  */
 const express = require('express');
 const store = require('../store');
-const { hashPassword, requireAuth, requireRole, audit, ROLES } = require('../auth');
+const { hashPassword, requireAuth, requireRole, audit, ROLES, invalidateUserCache } = require('../auth');
 const { notify } = require('../util');
 
 const router = express.Router();
@@ -103,6 +103,7 @@ router.put('/:id', requireAuth, requireRole(...OWNER_ROLES), ah(async (req, res)
   };
   if (password) patch.password_hash = hashPassword(password);
   const updated = await store.update('users', user.id, patch);
+  invalidateUserCache(user.id);
   await audit(req, 'staff_update', `${user.name}${role && role !== user.role ? ` role ${user.role} → ${role}` : ''}`);
   res.json(serialize(updated));
 }));
@@ -118,10 +119,12 @@ router.delete('/:id', requireAuth, requireRole('owner', 'super_admin'), ah(async
   const orders = await store.findWhere('orders', 'waiter_id', Number(user.id));
   if (orders.length > 0) {
     await store.update('users', user.id, { is_active: 0 });
+    invalidateUserCache(user.id);
     await audit(req, 'staff_deactivate', user.name);
     return res.json({ message: `${user.name} deactivated (has order history)` });
   }
   await store.remove('users', user.id);
+  invalidateUserCache(user.id);
   await audit(req, 'staff_delete', user.name);
   res.json({ message: `${user.name} removed` });
 }));

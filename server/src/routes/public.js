@@ -18,6 +18,32 @@ async function resolveTable(token) {
   return table;
 }
 
+/**
+ * Categories + dishes are identical for every table and change only when
+ * staff edit the menu, so cache them in memory for 60s (menu mutations
+ * call invalidateMenuCache()). Table, session and session orders are
+ * still fetched fresh per request, and token validation is never cached.
+ */
+let menuBaseCache = { at: 0, value: null, promise: null };
+function invalidateMenuCache() { menuBaseCache = { at: 0, value: null, promise: null }; }
+async function loadMenuBase() {
+  if (menuBaseCache.value && Date.now() - menuBaseCache.at < 60000) return menuBaseCache.value;
+  if (menuBaseCache.promise) return menuBaseCache.promise;
+  const p = (async () => {
+    const [categoriesAll, dishesAll] = await Promise.all([store.list('categories'), store.list('dishes')]);
+    const data = { categoriesAll, dishesAll };
+    menuBaseCache = { at: Date.now(), value: data, promise: null };
+    return data;
+  })();
+  menuBaseCache.promise = p;
+  try {
+    return await p;
+  } catch (e) {
+    if (menuBaseCache.promise === p) menuBaseCache.promise = null;
+    throw e;
+  }
+}
+
 function serializeDish(d, { happyHourPercent = 0, categoryName = null } = {}) {
   const price = Number(d.price);
   const hasDiscount = d.discount_price != null && Number(d.discount_price) > 0 && Number(d.discount_price) < price;
@@ -42,7 +68,7 @@ router.get('/menu/:token', ah(async (req, res) => {
   const hh = happyHourActive(settings);
   const happyHourPercent = hh ? Number(settings.happy_hour_percent) || 0 : 0;
 
-  const [categoriesAll, dishesAll] = await Promise.all([store.list('categories'), store.list('dishes')]);
+  const { categoriesAll, dishesAll } = await loadMenuBase();
   const catById = new Map(categoriesAll.map((c) => [Number(c.id), c]));
   const nowTime = new Date().toTimeString().slice(0, 5); // local HH:MM, as before
 
@@ -267,3 +293,4 @@ router.post('/feedback', ah(async (req, res) => {
 }));
 
 module.exports = router;
+module.exports.invalidateMenuCache = invalidateMenuCache;

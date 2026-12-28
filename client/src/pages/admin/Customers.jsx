@@ -25,8 +25,7 @@ export default function Customers() {
     api.get(`/customers?q=${encodeURIComponent(q)}`).then(setRows).catch(e => toast.error(e.message)).finally(() => setLoading(false));
     api.get('/customers/stats').then(setStats).catch(() => {});
   }, [q, toast]);
-  useEffect(() => { const t = setTimeout(load, q ? 250 : 0); return () => clearTimeout(t); }, [load]);
-  useEffect(() => { load(); }, [load, events]);
+  useEffect(() => { const t = setTimeout(load, q ? 250 : 0); return () => clearTimeout(t); }, [load, events]);
 
   const remove = async (c) => {
     const ok = await confirm({
