@@ -62,8 +62,10 @@ const EXPLAIN = {
     hint: 'The service account needs the "Cloud Datastore User" (roles/datastore.user) role on the Firebase project.',
   },
   RESOURCE_EXHAUSTED: {
-    error: 'The database quota is exhausted right now. Please try again later.',
-    hint: 'The Firestore free tier has a daily read/write allowance (it resets at midnight US-Pacific). Upgrade the plan or reduce resets/reports.',
+    error: 'The Firestore quota for this project is used up right now, so the app cannot read or write data (this is what makes the login answer with an error).',
+    hint: 'The free (Spark) tier allows ~50k reads / 20k writes / 20k deletes per day, resetting at midnight US-Pacific (08:00 UTC). '
+      + 'Fastest fix: Firebase Console → ⚙ Project settings → Usage and billing → "Modify plan" → Blaze (pay as you go) — the free daily allowance still applies and a cafe demo costs a few cents a month. '
+      + 'Whatever the plan, heavy actions like "Reset demo data", full reports/exports and long dashboard sessions burn the allowance quickly.',
   },
   UNAVAILABLE: {
     error: 'The database is temporarily unavailable. Please try again in a moment.',
