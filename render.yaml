@@ -21,7 +21,11 @@ services:
     region: singapore
     # Build: install both apps and compile the React frontend.
     # The server has NO native dependencies, so `npm install` is pure JS.
-    buildCommand: cd client && npm install && npm run build && cd ../server && npm install
+    # `--include=dev` on the CLIENT install is REQUIRED: NODE_ENV=production
+    # (set below) is also applied during the build step, and npm then skips
+    # devDependencies — but vite/tailwind are devDependencies, so without it
+    # the build dies with "sh: vite: not found" / exit status 127.
+    buildCommand: cd client && npm install --include=dev && npm run build && cd ../server && npm install
     # Run: start the Express + Socket.IO server (it serves the built frontend too).
     # Do NOT set PORT yourself — Render injects it (the server reads it).
     startCommand: cd server && npm start
@@ -51,4 +55,4 @@ services:
       - key: GOOGLE_APPLICATION_CREDENTIALS_JSON
         sync: false
       - key: PUBLIC_URL
-        sync: false # ← after first deploy, set this to your https://cafe-qr-*.onrender.com URL
+        sync: false # ← after first deploy, set this to your https://*.onrender.com URL (live demo: https://cafe-qr-wdwv.onrender.com)

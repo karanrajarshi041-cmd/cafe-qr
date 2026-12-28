@@ -1,8 +1,13 @@
 # 🚀 Deploy Cafe QR FREE — Firebase (database) + Render (app server)
 
+> **✅ LIVE (28 Dec 2026): [https://cafe-qr-wdwv.onrender.com](https://cafe-qr-wdwv.onrender.com/)**
+> Health check verified: [`/api/health`](https://cafe-qr-wdwv.onrender.com/api/health) → `{"ok":true}`.
+> Staff login: `admin@aromacafe.com` / `admin123` (change after first login).
+>
 > **Corrected 2026-12-28** after the Render error
-> `field nodeVersion not found in type file.Service` and a Firebase-key bug
-> that would have broken the *next* deploy. Both are fixed in the repo —
+> `field nodeVersion not found in type file.Service`, a Firebase-key bug that
+> would have broken the *next* deploy, and a build failure
+> (`exit status 127`, `vite: not found`). All are fixed in the repo —
 > see [“What was broken”](#what-was-broken-fixed) below.
 
 ## How the deploy actually splits (read this first)
@@ -54,8 +59,9 @@ In Termux:
 cd ~/cafe-qr
 git fetch origin
 git pull origin main        # after the fix PR is merged; verify:
-grep -n nodeVersion render.yaml   # must print NOTHING (that key is gone)
+grep -n nodeVersion render.yaml | grep -v '#'   # must print NOTHING (comments mention the word; the real KEY is gone)
 cat .node-version                 # must print: 22
+grep -n include=dev render.yaml   # must print the buildCommand line (exit-127 fix)
 ```
 
 > If you deployed Render from a branch instead of `main`, use that branch
@@ -90,8 +96,9 @@ cat .node-version                 # must print: 22
 
 ### Step 3 · Open it and log in
 
-Your URL looks like `https://cafe-qr.onrender.com` (copy the exact one
-Render shows). **First visit can take ~50 s** — free services sleep when
+Your URL is assigned by Render (live example:
+`https://cafe-qr-wdwv.onrender.com` — always copy the exact one Render
+shows you). **First visit can take ~50 s** — free services sleep when
 idle; that one wake-up is normal, later loads are fast.
 
 - Login: **`admin@aromacafe.com` / `admin123`**
@@ -101,7 +108,8 @@ idle; that one wake-up is normal, later loads are fast.
 ### Step 4 · Set `PUBLIC_URL`, redeploy once
 
 Dashboard → service → **Environment** → `PUBLIC_URL` =
-`https://<your-exact-render-url>` → **Manual Deploy → Deploy latest commit**.
+`https://<your-exact-render-url>` (live demo: `https://cafe-qr-wdwv.onrender.com`)
+→ **Manual Deploy → Deploy latest commit**.
 
 This is the domain baked into QR codes. (Table QRs already seeded in
 Firestore keep working — tokens don’t change; only the domain prefix does,
@@ -161,6 +169,15 @@ seed) needs Node 22’s `--experimental-sqlite` flag — ignore it now.
    for the running server (only the one-off `importSqlite.js` uses it) —
    comments corrected; Node 22 pin kept anyway for consistency with the
    `Dockerfile` (`node:22`).
+4. **Build failed with exit status 127 (`vite: not found`)** ❌ → Render
+   applies `NODE_ENV=production` during the build step too, and npm then
+   skips `devDependencies` — but Vite/Tailwind are devDependencies of
+   `client/`, so `npm run build` had no `vite` binary. This was hit on the
+   first real deploy (12.7 s, “Exited with status 127 while building”).
+   **Fix:** the client install in `buildCommand` is now
+   `npm install --include=dev`, forcing dev tooling to install for the
+   build regardless of `NODE_ENV`. (Verified by rebuilding the client with
+   `NODE_ENV=production` locally.)
 
 ---
 
@@ -169,6 +186,7 @@ seed) needs Node 22’s `--experimental-sqlite` flag — ignore it now.
 | Symptom | Fix |
 |---|---|
 | Still seeing `field nodeVersion not found` | Render is reading the *old* `render.yaml` — Step 1 (pull/merge the fix) wasn’t done, or Blueprint points at another branch. |
+| `Exited with status 127 while building` / `vite: not found` | `NODE_ENV=production` made npm skip client devDependencies at build time. Fix: build command must use `npm install --include=dev` for the client (now in `render.yaml`); if you overrode the Build Command in the dashboard, update it there too. Confirm in Logs — red lines should say `vite: not found`. |
 | `Firebase credentials not found…` in Render Logs | Step 2 env var missing/misnamed. Use exactly `GOOGLE_APPLICATION_CREDENTIALS_JSON` with the **full** JSON, or the Secret File method. Don’t set a *path* that doesn’t exist on Render. |
 | Login page loads, login spins/errors | Same credentials issue (health check passes without Firestore). Check Logs for the `[firebase] credentials:` line. |
 | First load hangs ~50 s, then works | Normal free-tier sleep/wake. |
