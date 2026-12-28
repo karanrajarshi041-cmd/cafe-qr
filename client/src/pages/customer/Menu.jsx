@@ -27,6 +27,7 @@ const I18N = {
     rateOrder: 'Rate this order', thanks: 'Thank you for your feedback!', send: 'Submit',
     sessionOrders: 'Orders this session', scanAgain: 'Scan again', loading: 'Setting your table…',
     invalidQr: 'Invalid QR code', invalidMsg: 'This table QR is not valid. Please ask your waiter for a fresh code.',
+    menuUnavailable: 'Menu temporarily unavailable', unavailableMsg: 'Please ask the staff — this is on our side, not your phone.', retry: 'Try again',
     backToMenu: 'Back to menu', order: 'Order', est: 'Prep', min: 'min', reviews: 'reviews',
     emptyCat: 'No dishes match your search', clear: 'Clear', all: 'All', note: 'Note',
     waiterOnWay: 'A waiter is on the way!', billOnWay: 'Bill request sent to the cashier!',
@@ -46,6 +47,7 @@ const I18N = {
     rateOrder: 'इस ऑर्डर को रेट करें', thanks: 'आपकी प्रतिक्रिया के लिए धन्यवाद!', send: 'भेजें',
     sessionOrders: 'इस सत्र के ऑर्डर', scanAgain: 'फिर से स्कैन', loading: 'आपकी टेबल तैयार हो रही है…',
     invalidQr: 'अमान्य QR कोड', invalidMsg: 'यह टेबल QR मान्य नहीं है। कृपया वेटर से नया कोड लें।',
+    menuUnavailable: 'मेनू अभी उपलब्ध नहीं है', unavailableMsg: 'कृपया स्टाफ से पूछें — समस्या हमारी तरफ़ है।', retry: 'फिर कोशिश करें',
     backToMenu: 'मेनू पर लौटें', order: 'ऑर्डर', est: 'तैयार', min: 'मिनट', reviews: 'समीक्षाएँ',
     emptyCat: 'कोई व्यंजन नहीं मिला', clear: 'हटाएँ', all: 'सभी', note: 'नोट',
     waiterOnWay: 'वेटर आ रहा है!', billOnWay: 'बिल अनुरोध भेजा गया!',
@@ -89,7 +91,7 @@ export default function CustomerMenu() {
   const load = useCallback(() => {
     api.get(`/public/menu/${token}`)
       .then(d => setData(d))
-      .catch(e => setError(e.message))
+      .catch(e => setError(e))
       .finally(() => setLoading(false));
   }, [token]);
   useEffect(() => { load(); }, [load]);
@@ -203,16 +205,28 @@ export default function CustomerMenu() {
       <p className="text-cafe-600 text-sm font-medium">{t('loading')}</p>
     </div>
   );
-  if (error) return (
-    <div className="min-h-screen flex items-center justify-center p-6 bg-cafe-50">
-      <div className="text-center max-w-sm animate-fade-in">
-        <div className="mx-auto h-16 w-16 rounded-2xl bg-red-100 text-red-500 flex items-center justify-center mb-4"><X size={30} /></div>
-        <h1 className="font-display text-xl font-bold text-cafe-950">{t('invalidQr')}</h1>
-        <p className="text-sm text-cafe-500 mt-2">{error}</p>
-        <p className="text-xs text-cafe-400 mt-4">{t('invalidMsg')}</p>
+  if (error) {
+    // Only a 404 means "this QR is wrong". Anything else (server/database
+    // outage, quota, offline) is OUR problem, so don't tell the guest their
+    // table code is invalid — say the menu is temporarily unavailable.
+    const badQr = error.status === 404;
+    return (
+      <div className="min-h-screen flex items-center justify-center p-6 bg-cafe-50">
+        <div className="text-center max-w-sm animate-fade-in">
+          <div className="mx-auto h-16 w-16 rounded-2xl bg-red-100 text-red-500 flex items-center justify-center mb-4"><X size={30} /></div>
+          <h1 className="font-display text-xl font-bold text-cafe-950">{badQr ? t('invalidQr') : t('menuUnavailable')}</h1>
+          <p className="text-sm text-cafe-500 mt-2">{error.message}</p>
+          <p className="text-xs text-cafe-400 mt-4">{badQr ? t('invalidMsg') : t('unavailableMsg')}</p>
+          {!badQr && (
+            <button onClick={() => { setError(null); setLoading(true); load(); }}
+              className="mt-5 px-4 py-2 rounded-xl bg-cafe-800 text-white text-sm font-medium">
+              {t('retry')}
+            </button>
+          )}
+        </div>
       </div>
-    </div>
-  );
+    );
+  }
 
   const cafe = data.cafe;
   const table = data.table;
