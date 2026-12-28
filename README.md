@@ -1,80 +1,138 @@
-# ☕ Smart Cafe Table QR Menu & Ordering Management System
+# ☕ Cafe QR — Smart Cafe Table QR Menu & Ordering System
 
-A complete, production-ready **QR menu + ordering + management** suite for cafes.
-Customers scan a per-table QR code to browse the menu and order; staff run the whole
-operation — kitchen display, billing, inventory, staff, reports — from one dashboard.
+**Live demo:** 🌐 **[https://cafe-qr-wdwv.onrender.com](https://cafe-qr-wdwv.onrender.com/)** · Health check: [`/api/health`](https://cafe-qr-wdwv.onrender.com/api/health)
+
+Customers scan a per-table QR code to browse the menu and order from their phone;
+staff run the whole operation — kitchen display (KDS), billing, inventory, staff,
+reports — from one responsive dashboard, with real-time updates throughout.
 
 > Everything in this repo is **real and wired together**: working REST API, Cloud
-> Firestore database with seed data, Socket.IO real-time updates, QR generation, PDF invoices,
-> Excel exports, JWT auth with role-based access control, and a responsive React UI.
+> Firestore database with seed data, Socket.IO real-time updates, QR generation,
+> PDF invoices, Excel exports, JWT auth with role-based access control, and a
+> responsive React UI — deployed live (see [Live deployment](#live-deployment)).
+
+**Contents:** [Live deployment](#live-deployment) · [Features](#features) ·
+[Tech stack](#tech-stack) · [Architecture](#architecture) · [Quick start (local)](#quick-start-local) ·
+[Demo accounts](#demo-accounts) · [Environment variables](#environment-variables) ·
+[Database](#database) · [API overview](#api-overview) · [Deployment](#deployment) ·
+[Security](#security-highlights)
 
 ---
 
-## Feature checklist (mapped to the spec)
+## 🌐 Live deployment
 
-| # | Module | Where it lives |
-|---|--------|----------------|
-| 1 | **Customer QR menu** — unique token per table, table auto-identified, search, category filter, veg/non-veg marks, availability, offers, cart, qty, cooking instructions, subtotal/GST/discount/total, place order, live order tracking, call waiter, request bill, session order history, EN/हिंदी toggle, happy-hour banner, WhatsApp button | `client/src/pages/customer/Menu.jsx` → `/#/t/:token` |
-| 2 | **Admin dashboard** — today's sales/orders/active/completed, table occupancy, menu count, revenue, bestsellers, recent transactions, 14-day chart, pending requests, low-stock alerts | `pages/admin/Dashboard.jsx` |
-| 3 | **Menu management** — categories CRUD + ordering, dishes CRUD with image upload, price/discount, veg flag, prep time, availability (4 states), add-ons, portion sizes, spicy level, calories, scheduled availability window, bestseller flag | `pages/admin/Dishes.jsx`, `Categories.jsx` |
-| 4 | **Tables & QR** — add/edit/delete, unique secret tokens, PNG + branded PDF posters, printable sheet of all tables, activate/deactivate, occupancy, per-table orders, session reset, **table transfer**, regenerate (old QR dies), reservations tab | `pages/admin/Tables.jsx` |
-| 5 | **Order management / KDS** — 7 statuses with enforced transitions, live board columns, sound alerts, accept/prep/ready/served/complete, cancel with reason, assign waiter, filters, history, role rules (e.g. kitchen can't accept) | `pages/admin/Orders.jsx` |
-| 6 | **Billing & payments** — merge a table's orders into one invoice, coupons + manual discounts, split bill, partial payments (cash/UPI/card/online), GST + service charge + round-off, printable invoice, **PDF download**, refunds with authorization, void, daily cash closing | `pages/admin/Billing.jsx` |
-| 7 | **Staff** — 6 roles, accounts CRUD, role permissions on every API, activity/audit logs, attendance check-in/out, per-staff performance reports | `pages/admin/Staff.jsx` |
-| 8 | **Inventory** — ingredients, min-stock alerts, suppliers, purchases, adjustments (with reason), movement log, **recipes → auto stock deduction when an order completes** | `pages/admin/Inventory.jsx` |
-| 9 | **Customers** — profiles (phone-linked), order history, reviews, loyalty points (auto-earned % of bill + manual adjust), coupons CRUD, repeat-customer stats | `pages/admin/Customers.jsx` |
-| 10 | **Reports** — sales/items/categories/payments/GST/discounts/cancelled/inventory/staff/feedback × daily-weekly-monthly-yearly-custom, **Excel (.xlsx) + PDF export** | `pages/admin/Reports.jsx` |
-| 11 | **Notifications** — in-app centre + realtime toasts + sound for new orders, waiter/bill requests, order ready, payment, low stock, cancellations, refunds | `pages/admin/Notifications.jsx` |
-| 12 | **UI/UX** — cafe-inspired palette, sidebar admin, dark/light mode, animations, toasts, confirm dialogs, empty states, skeletons, mobile-first customer menu | `client/src/index.css`, `components/ui.jsx` |
-| 14 | **Security** — bcrypt password hashing, JWT, RBAC middleware, server-side validation, parameterised SQL (no injection), upload filters, audit log, session handling, backup/restore | `server/src/auth.js` + route guards |
-| 15 | **Premium** — multi-branch CRUD, EN/HI languages, logo & brand colours, custom QR colours, WhatsApp link, loyalty, happy hour, scheduled menu windows, reservations, table transfer, dine-in/takeaway/delivery | Settings / Tables / Menu pages |
-| 18 | **Dish Management Panel** — full add/edit/delete with confirmation, one-click availability, search + 5 filters, bulk delete/availability/category, recipe editor, **live QR-menu sync (no QR regeneration)** | `pages/admin/Dishes.jsx` |
-| 19 | **Reset demo data** — one-click wipe & regeneration of demo orders, bills, payments, feedback and customer profiles (30-day history + live tables), keeping menu/staff/settings | Settings → System · `POST /api/system/reset-demo` |
+| | |
+|---|---|
+| **Live URL** | **[https://cafe-qr-wdwv.onrender.com](https://cafe-qr-wdwv.onrender.com/)** |
+| **Staff login** | `admin@aromacafe.com` / `admin123` (change after first login) |
+| **Customer menu** | Tables & QR → pick a table → QR Code → `https://cafe-qr-wdwv.onrender.com/#/t/<token>` |
+| **App hosting** | Render free web service, **Singapore** region (`render.yaml` Blueprint) |
+| **Server runtime** | Node.js **22** (pinned via `NODE_VERSION` env var + `.node-version`), Express serving API + built React UI on one origin |
+| **Database** | Firebase **Firestore** — project `cafe-qr-30237`, seeded demo data (7 staff users, 7 categories, 36 dishes, 12 tables, 217 orders…) |
+| **File uploads** | Firebase **Storage** (`cafe-qr-30237.firebasestorage.app`), local-disk fallback for dev |
+| **Credentials** | Service-account JSON passed to Render as the secret env var `GOOGLE_APPLICATION_CREDENTIALS_JSON` — **never committed to git** |
+| **Health check** | [`GET /api/health`](https://cafe-qr-wdwv.onrender.com/api/health) → `{"ok":true}` |
+
+> ⚠️ Render's free tier sleeps after ~15 min idle — the **first visit may take ~50 s** to wake. That's normal, not an error.
+
+To deploy your own copy the same way, follow **[DEPLOY-FREE.md](DEPLOY-FREE.md)** (phone/Termux-friendly, step by step).
+
+---
+
+## Features
+
+| # | Module | Highlights | Where it lives |
+|---|--------|-----------|----------------|
+| 1 | **Customer QR menu** | Unique secret token per table (table auto-identified), search, category filter, veg/non-veg marks, availability, offers, cart, qty, cooking instructions, GST/discount/total breakdown, place order, live order tracking, call waiter, request bill, session order history, EN/हिंदी toggle, happy-hour banner, WhatsApp button | `client/src/pages/customer/Menu.jsx` → `/#/t/:token` |
+| 2 | **Admin dashboard** | Today's sales/orders (active/completed), table occupancy, menu count, revenue, bestsellers, recent transactions, 14-day chart, pending requests, low-stock alerts | `pages/admin/Dashboard.jsx` |
+| 3 | **Menu management** | Categories CRUD + ordering; dishes CRUD with image upload, price/discount, veg flag, prep time, 4-state availability, add-ons, portion sizes, spicy level, calories, scheduled availability window, bestseller flag | `pages/admin/Dishes.jsx`, `Categories.jsx` |
+| 4 | **Dish panel** | Full add/edit/delete with confirmation, one-click availability, search + 5 filters, bulk delete/availability/category, recipe editor, **live QR-menu sync (no QR regeneration needed)** | `pages/admin/Dishes.jsx` |
+| 5 | **Tables & QR** | Add/edit/delete tables, unique secret tokens, PNG + branded PDF posters, printable sheet of all tables, activate/deactivate, occupancy, per-table orders, session reset, **table transfer**, token regenerate (old QR dies), reservations tab | `pages/admin/Tables.jsx` |
+| 6 | **Orders / KDS** | 7 statuses with enforced transitions, live board columns, sound alerts, accept → prep → ready → served → complete, cancel with reason, assign waiter, filters, history, role rules (e.g. kitchen can't accept) | `pages/admin/Orders.jsx` |
+| 7 | **Billing & payments** | Merge a table's orders into one invoice, coupons + manual discounts, split bill, partial payments (cash/UPI/card/online), GST + service charge + round-off, printable invoice, **PDF download**, authorized refunds, void, daily cash closing | `pages/admin/Billing.jsx` |
+| 8 | **Staff** | 6 roles, accounts CRUD, role permissions on every mutating API, activity/audit logs, attendance check-in/out, per-staff performance reports | `pages/admin/Staff.jsx` |
+| 9 | **Inventory** | Ingredients, min-stock alerts, suppliers, purchases, adjustments (with reason), movement log, **recipes → automatic stock deduction when an order completes** | `pages/admin/Inventory.jsx` |
+| 10 | **Customers** | Phone-linked profiles, order history, reviews/feedback, loyalty points (auto-earned % of bill + manual adjust), coupons CRUD, repeat-customer stats | `pages/admin/Customers.jsx` |
+| 11 | **Reports** | Sales/items/categories/payments/GST/discounts/cancelled/inventory/staff/feedback × daily · weekly · monthly · yearly · custom, **Excel (.xlsx) + PDF export** | `pages/admin/Reports.jsx` |
+| 12 | **Notifications** | In-app centre + real-time toasts + sound for new orders, waiter/bill requests, order ready, payment, low stock, cancellations, refunds | `pages/admin/Notifications.jsx` |
+| 13 | **Settings & premium** | Multi-branch CRUD, cafe name/logo/brand colours, custom QR colours, WhatsApp link, EN/HI, happy hour, loyalty %, GST/service-charge config, dine-in/takeaway/delivery, scheduled menu windows, reservations | Settings / Tables / Menu pages |
+| 14 | **Demo data reset** | One-click wipe & regeneration of 30-day demo history (orders, bills, payments, feedback, customers), keeping menu/staff/settings | Settings → System · `POST /api/system/reset-demo` |
+| 15 | **Backup / restore** | Download a JSON backup of every Firestore collection; Super Admin restore replaces all data | Settings → System · `GET/POST /api/system/backup|restore` |
 
 ---
 
 ## Tech stack
 
-**Frontend:** React 18 · Vite · Tailwind CSS · Lucide icons · Recharts · react-router · socket.io-client
-**Backend:** Node.js · Express · Socket.IO · JWT · bcryptjs · multer · qrcode · pdfkit · exceljs
-**Database:** Cloud Firestore (Firebase Admin SDK) · dish/logo uploads → Firebase Storage · legacy SQLite schema kept under `database/` for the one-off import
-**Real-time:** Socket.IO rooms (`staff` broadcasts + per-table `table:{token}` channels)
+Versions below are the ranges pinned in `package.json` / `package-lock.json` in this repo.
+
+| Layer | Technology |
+|---|---|
+| **Frontend** | React **18.3** · Vite **5.4** (`@vitejs/plugin-react`) · React Router **6.28** (HashRouter) · Tailwind CSS **3.4** · Recharts **2.15** · Lucide icons · socket.io-client **4.8** |
+| **Backend** | Node.js **22** (pinned; `engines: >=20`) · Express **4.21** · Socket.IO **4.8** · `jsonwebtoken` **9** · `bcryptjs` **2.4** · `helmet` **8** · `cors` · `multer` (uploads) · `qrcode` · `pdfkit` (invoices/posters) · `exceljs` (reports) · `dotenv` |
+| **Database & storage** | Firebase **Cloud Firestore** via Firebase Admin SDK **14** (server-side only) · dish/logo uploads → Firebase **Storage** with local-disk fallback · legacy SQLite schema kept under `database/` for the one-off import only |
+| **Real-time** | Socket.IO rooms: `staff` broadcast + per-table `table:{token}` channels scoped to each table's secret token |
+| **Auth & security** | JWT bearer tokens · bcrypt password hashing (cost 10) · role-based middleware on every mutating route · audit/activity log · upload MIME/size filters · JSON body limits |
+| **Deployment** | Render (live, free tier, Singapore, Blueprint `render.yaml`) · Dockerfile `node:22-bookworm` · Google Cloud Run (alternate) · Firebase = database/storage only (Spark hosting can't run Express/Socket.IO) |
+
+### Architecture
+
+```
+Customer phone                Staff browser
+   │ scan QR                     │ login (JWT)
+   ▼                             ▼
+┌────────────────────────────────────────────────┐
+│  Render — Express + Socket.IO server (Node 22) │
+│  serves /  ·  /api/**  ·  /socket.io  ·  /uploads │
+│  React SPA (client/dist, HashRouter)            │
+└───────────────┬────────────────────────────────┘
+                │ Firebase Admin SDK (service-account key)
+                ▼
+   Firestore (menu, orders, tables, users…) ── Firebase Storage (uploads)
+```
+
+One origin for everything (`/`, `/api`, `/socket.io`, `/uploads`) — the frontend uses relative URLs, so there is no CORS/API-base configuration per environment.
+
+---
+
+## Project structure
 
 ```
 cafe-qr/
-├── README.md
-├── .env.example
-├── database/
-│   ├── schema.sqlite.sql        # exact schema of the running DB
-│   └── schema.postgresql.sql    # production PostgreSQL translation
+├── README.md                  # this file
+├── DEPLOY-FREE.md             # step-by-step free deploy (Firebase + Render)
+├── render.yaml                # Render Blueprint (build/start/env/region)
+├── .node-version              # Node 22 pin for Render/tooling
+├── .env.example               # copy to server/.env for local dev
+├── Dockerfile                 # container build (node:22-bookworm)
+├── database/                  # legacy SQLite/PostgreSQL reference schemas (import source only)
 ├── server/
 │   ├── package.json
-│   ├── .env                     # you create this
-│   ├── data/cafe.db             # legacy SQLite DB (one-off import source only)
-│   ├── secrets/                 # firebase-admin.json (git-ignored, local dev)
-│   ├── uploads/menu/*           # demo food photography
+│   ├── .env                   # you create this (git-ignored)
+│   ├── secrets/               # firebase-admin.json (git-ignored, local dev only)
+│   ├── data/cafe.db           # legacy SQLite DB (one-off import source only)
+│   ├── uploads/menu/*         # committed demo food photography
 │   └── src/
-│       ├── index.js             # express + socket.io + static serving
-│       ├── firebase.js          # Admin SDK init (ADC + local key auto-detect)
-│       ├── store.js             # async Firestore data layer (numeric ids kept)
-│       ├── importSqlite.js      # one-off SQLite → Firestore import
-│       ├── seed.js              # full demo dataset
-│       ├── auth.js              # JWT + RBAC + audit
-│       ├── util.js              # notify / realtime / pricing helpers
-│       └── routes/              # auth, menu, public, orders, billing,
-│                                # tables, staff, inventory, customers,
-│                                # reports, notifications, settings, dashboard
+│       ├── index.js           # Express + Socket.IO + static serving
+│       ├── firebase.js        # Admin SDK init (env JSON / key file / ADC)
+│       ├── store.js           # async Firestore data layer (numeric ids kept)
+│       ├── importSqlite.js    # one-off SQLite → Firestore import
+│       ├── seed.js            # full demo dataset
+│       ├── auth.js            # JWT + RBAC + audit
+│       ├── util.js            # notify / realtime / pricing helpers
+│       └── routes/            # auth, menu, public, orders, billing, tables,
+│                              # staff, inventory, customers, reports,
+│                              # notifications, settings, dashboard
 └── client/
     ├── package.json
-    ├── vite.config.js           # dev proxy → :3001
+    ├── vite.config.js         # build config (dev proxy → :3001)
     └── src/
-        ├── App.jsx              # routes (HashRouter)
+        ├── App.jsx            # routes (HashRouter)
         ├── api.js  socket.js  store.jsx
-        ├── components/          # UI kit, admin layout
+        ├── components/        # UI kit, admin layout
         └── pages/
-            ├── admin/           # Login, Dashboard, Dishes, Categories,
-            │                    # Orders, Tables, Billing, Staff, Inventory,
-            │                    # Customers, Reports, Notifications, Settings
+            ├── admin/         # Login, Dashboard, Dishes, Categories, Orders,
+            │                  # Tables, Billing, Staff, Inventory, Customers,
+            │                  # Reports, Notifications, Settings
             └── customer/Menu.jsx
 ```
 
@@ -82,7 +140,7 @@ cafe-qr/
 
 ## Quick start (local)
 
-**Requirements:** Node.js ≥ 18 (tested on 20), npm.
+**Requirements:** Node.js **22** recommended (see `.node-version`; `engines: >=20`, also tested on Node 24 LTS in Termux/Android) with npm, plus a Firebase project with Firestore (free Spark plan works).
 
 ```bash
 # 1) Backend deps
@@ -100,7 +158,7 @@ npm run seed            # add -- --force to wipe & reseed
 
 # 3) Frontend deps + build
 cd ../client
-npm install
+npm install             # if your shell has NODE_ENV=production set, use: npm install --include=dev
 npm run build           # outputs client/dist
 
 # 4) Run (single server: API + built UI)
@@ -114,13 +172,17 @@ Open **http://localhost:3001** — you'll land on the login screen.
 
 ```bash
 # terminal 1
-cd server && npm run dev          # API on :3001
+cd server && npm run dev          # API on :3001 (node --watch)
 # terminal 2
 cd client && npm run dev          # Vite on :5173 (proxies /api, /uploads, /socket.io)
 # open http://localhost:5173
 ```
 
-### Demo accounts (password `admin123`)
+> Note: `npm run migrate:sqlite` (the one-off legacy import) needs Node 22's `--experimental-sqlite` flag — the npm script already adds it. The main server/seed do not use SQLite at all.
+
+## Demo accounts
+
+Password for all demo accounts: **`admin123`** (change before any real/public use).
 
 | Role | Email |
 |------|-------|
@@ -131,12 +193,15 @@ cd client && npm run dev          # Vite on :5173 (proxies /api, /uploads, /sock
 | Kitchen | `kitchen@aromacafe.com` |
 | Cashier | `cashier@aromacafe.com` |
 
+**Live:** log in at [https://cafe-qr-wdwv.onrender.com](https://cafe-qr-wdwv.onrender.com/) with the same credentials.
+
 ### Customer flow (no login)
 
-After seeding, print/scan a table QR. In a browser open:
+After seeding, print/scan a table QR — or open in a browser:
 
 ```
-http://localhost:3001/#/t/<token>
+http://localhost:3001/#/t/<token>                          # local
+https://cafe-qr-wdwv.onrender.com/#/t/<token>              # live demo
 ```
 
 Get a token from **Tables & QR → QR Code** (tokens live in the `tables` collection in Firestore).
@@ -149,36 +214,29 @@ Copy `.env.example` → `server/.env`:
 
 | Var | Default | Purpose |
 |-----|---------|---------|
-| `PORT` | `3001` | API/static server port |
-| `JWT_SECRET` | dev secret | **Change in production** (`openssl rand -hex 32`) |
+| `PORT` | `3001` | API/static server port (Render injects its own `PORT` automatically — don't set it there) |
+| `NODE_ENV` | `development` | Set `production` on Render/Cloud Run |
+| `JWT_SECRET` | dev secret | **Change in production** (`openssl rand -hex 32`); Render Blueprint auto-generates it |
 | `JWT_EXPIRES` | `12h` | Token lifetime |
-| `PUBLIC_URL` | auto | Origin baked into QR codes (set to your https domain) |
-| `CORS_ORIGIN` | reflect | Comma-separated allowed origins |
-| `FIREBASE_PROJECT_ID` | from key file | Firestore project (`cafe-qr-73ee8`) |
+| `PUBLIC_URL` | auto (request host) | Origin baked into QR codes — set to your https domain, e.g. `https://cafe-qr-wdwv.onrender.com` |
+| `CORS_ORIGIN` | reflect request origin | Comma-separated allowed origins |
+| `FIREBASE_PROJECT_ID` | from key file | Firestore project (live demo: `cafe-qr-30237`) |
 | `GOOGLE_APPLICATION_CREDENTIALS` | `server/secrets/firebase-admin.json` | Service-account key **file path** (local dev; on Render use a Secret File, e.g. `/etc/secrets/firebase-admin.json`). A raw JSON string here is also accepted |
-| `GOOGLE_APPLICATION_CREDENTIALS_JSON` | — | Service-account key as raw JSON — the way to pass it on Render (see `DEPLOY-FREE.md`) |
-| `FIREBASE_STORAGE_BUCKET` | auto | Uploads bucket, e.g. `cafe-qr-73ee8.firebasestorage.app` |
+| `GOOGLE_APPLICATION_CREDENTIALS_JSON` | — | Service-account key as raw JSON — the way to pass it on Render (see `DEPLOY-FREE.md`); `FIREBASE_SERVICE_ACCOUNT_JSON` is also accepted |
+| `FIREBASE_STORAGE_BUCKET` | `<project>.firebasestorage.app` | Uploads bucket (live demo: `cafe-qr-30237.firebasestorage.app`) |
 | `UPLOAD_DIR` | `server/uploads` | Local fallback + committed demo dish images |
 | `CLIENT_DIST` | `client/dist` | Built UI served by Express |
 | `SEED_ADMIN_*` | demo | Credentials created by the seed |
+
+Firebase credential resolution order in `server/src/firebase.js`: JSON env vars → raw-JSON/path in `GOOGLE_APPLICATION_CREDENTIALS` → local `server/secrets/firebase-admin.json` → Application Default Credentials (Cloud Run/emulator).
 
 ---
 
 ## Database
 
-* **Cloud Firestore** is the live database (collections mirror the old tables;
-  `orders` embed their `items`, `bills` carry an `orderIds` array). Populate it with
-  `npm run seed`, or import the legacy SQLite database once with
-  `npm run migrate:sqlite` (preview first with `--dry-run`). Numeric ids, 1/0 flags
-  and ISO timestamps were preserved, so the API/frontend shapes are unchanged.
-  Legacy reference schemas: `database/schema.sqlite.sql`, `database/schema.postgresql.sql`.
-* **Backup / restore** — Settings → System: download a JSON backup of every
-  collection, or restore one (Super Admin only; replaces all current data).
-* **Reset demo data** — Settings → System → *Demo Data* (Owner / Super Admin):
-  deletes every order, bill, payment, review, notification and customer profile, frees
-  all tables, then regenerates a fresh 30-day demo history on top of your current menu,
-  tables and staff. Menu, staff, inventory, reservations and settings are kept.
-  API: `POST /api/system/reset-demo`.
+* **Cloud Firestore** is the live database (collections mirror the old tables; `orders` embed their `items`, `bills` carry an `orderIds` array). Populate it with `npm run seed`, or import the legacy SQLite database once with `npm run migrate:sqlite` (preview first with `--dry-run`). Numeric ids, 1/0 flags and ISO timestamps were preserved, so the API/frontend shapes are unchanged. Legacy reference schemas: `database/schema.sqlite.sql`, `database/schema.postgresql.sql`.
+* **Backup / restore** — Settings → System: download a JSON backup of every collection, or restore one (Super Admin only; replaces all current data).
+* **Reset demo data** — Settings → System → *Demo Data* (Owner / Super Admin): deletes every order, bill, payment, review, notification and customer profile, frees all tables, then regenerates a fresh 30-day demo history on top of your current menu, tables and staff. Menu, staff, inventory, reservations and settings are kept. API: `POST /api/system/reset-demo`.
 
 ---
 
@@ -195,7 +253,8 @@ public      GET  /menu/:token            # full customer menu payload
             POST /requests               # waiter / bill requests
             POST /feedback
 orders      GET  /?status=…&table=…&q=…   PATCH /:id/status  POST /:id/assign
-bills       GET  /  POST /  GET /:id  POST /:id/discount|/split|/pay|/refund|/void|/orders
+bills       GET  /  POST  /  GET /:id  POST /:id/discount|/split|/pay|/refund|/void|/orders
+            (see routes/billing.js)
             GET  /:id/invoice.pdf   GET /cash-closing
 tables      CRUD + /:id/qr.png  /:id/qr.pdf  /qr-sheet.pdf  /:id/reset  /:id/transfer
             /:id/regenerate  /reservations…
@@ -207,89 +266,108 @@ reports     /sales /items /categories /payments /gst /discounts /cancelled
 notifications  GET /  GET /count  PATCH /:id/read  POST /read-all
 settings    GET|PUT /  POST /logo  /branches…  /system/info|backup|restore|reset-demo
 dashboard   GET /api/dashboard
+health      GET /api/health              # → {"ok":true}
 ```
 
-**Real-time (Socket.IO):** clients in room `staff` receive `notification`,
-`notification:count`, `order:update`, `orders:changed`, `table:update`,
-`table:request`. Customer pages `emit('subscribe:table', {token})` and receive
-`order:update` for their table only (secret-token scoped).
+**Real-time (Socket.IO):** clients in room `staff` receive `notification`, `notification:count`, `order:update`, `orders:changed`, `table:update`, `table:request`. Customer pages `emit('subscribe:table', {token})` and receive `order:update` for their table only (secret-token scoped).
 
 ---
 
 ## Key workflows
 
-**Customer:** scan QR → menu opens with table pre-selected → browse/search/filter →
-customise (size/add-ons/instructions) → cart → optional name/phone → place order →
-live status timeline (New → Accepted → Preparing → Ready → Served → Completed) →
-call waiter / request bill anytime → rate the order → cashier settles → table frees.
+**Customer:** scan QR → menu opens with table pre-selected → browse/search/filter → customise (size/add-ons/instructions) → cart → optional name/phone → place order → live status timeline (New → Accepted → Preparing → Ready → Served → Completed) → call waiter / request bill anytime → rate the order → cashier settles → table frees.
 
-**Staff:** login → (admin) create tables & print QRs, manage menu → orders arrive
-live on the KDS with sound → kitchen advances statuses → waiter serves → customer
-requests bill → cashier generates merged invoice, applies coupon, takes split
-payments → paid ⇒ orders completed, **inventory auto-deducted from recipes**,
-loyalty points credited, session closed, table available → reports reflect everything.
+**Staff:** login → (admin) create tables & print QRs, manage menu → orders arrive live on the KDS with sound → kitchen advances statuses → waiter serves → customer requests bill → cashier generates merged invoice, applies coupon, takes split payments → paid ⇒ orders completed, **inventory auto-deducted from recipes**, loyalty points credited, session closed, table available → reports reflect everything.
 
 ---
 
 ## Testing
 
-Automated headless UI smoke test (walks every page, places an order, fails on any
-JS console error):
-
-```bash
-cd uitest            # sibling folder with playwright-core + chromium
-node smoke.js <table-token>
-```
-
-Manual API checks (server must be running):
+Manual API checks (local server running, or against the live demo):
 
 ```bash
 curl -s localhost:3001/api/health
+curl -s https://cafe-qr-wdwv.onrender.com/api/health
 curl -s -X POST localhost:3001/api/auth/login \
   -H 'Content-Type: application/json' \
   -d '{"email":"admin@aromacafe.com","password":"admin123"}'
 ```
 
+> An automated headless UI smoke test (playwright-core + chromium) can live in a sibling `uitest/` folder outside the repo: `node smoke.js <table-token>`.
+
 ---
 
-## Deployment notes
+## Deployment
 
-**Recommended: Cloud Run + Firestore** (same region `asia-south1`). The Express/Socket.IO
-server runs as one long-lived instance; Firestore and Firebase Storage hold the data, so
-no persistent disk is needed:
+### Option 1 — Render free tier (live demo setup, recommended)
+
+One-click Blueprint from `render.yaml` in the repo root:
+
+1. Push to GitHub → [dashboard.render.com](https://dashboard.render.com) → **New → Blueprint** → select this repo → **Apply**.
+2. Fill the prompted Firebase env vars: `FIREBASE_PROJECT_ID`, `FIREBASE_STORAGE_BUCKET`, and `GOOGLE_APPLICATION_CREDENTIALS_JSON` (entire service-account JSON). `JWT_SECRET` is auto-generated; leave `PUBLIC_URL` blank until first deploy.
+3. After deploy, set `PUBLIC_URL` to your `https://…onrender.com` URL and redeploy once, so QR codes encode the public domain.
+
+Deployment facts: Web Service · free plan · **Singapore** region · Node **22** (`NODE_VERSION` + `.node-version`) · build `cd client && npm install --include=dev && npm run build && cd ../server && npm install` · start `cd server && npm start` · health check `/api/health`. Free instances sleep when idle (~50 s first wake). Full phone-friendly walkthrough: **[DEPLOY-FREE.md](DEPLOY-FREE.md)**.
+
+> Build note: `--include=dev` is required because `NODE_ENV=production` is applied during Render's build step, and npm would otherwise skip the client's devDependencies (Vite) — failing with exit 127 (`vite: not found`).
+
+### Option 2 — Docker
 
 ```bash
-gcloud run deploy cafe-qr-api --source . --region asia-south1 --port 3001 \
-  --allow-unauthenticated --max-instances=1 \
-  --set-env-vars FIREBASE_PROJECT_ID=cafe-qr-73ee8,JWT_SECRET=<strong-secret>,PUBLIC_URL=https://<your-domain>
+docker build -t cafe-qr .
+docker run -p 3001:3001 \
+  -e NODE_ENV=production -e JWT_SECRET="$(openssl rand -hex 32)" \
+  -e FIREBASE_PROJECT_ID=your-project-id \
+  -e FIREBASE_STORAGE_BUCKET=your-project-id.firebasestorage.app \
+  -e GOOGLE_APPLICATION_CREDENTIALS_JSON="$(cat server/secrets/firebase-admin.json)" \
+  cafe-qr
 ```
 
-(Cloud Run needs the Blaze plan + a billing account. Attach a service account with
-Firestore/Storage access instead of shipping a key file.)
-**Easiest free demo: Render** — `render.yaml` in the repo root is a working one-click
-Blueprint (Node is pinned via the `NODE_VERSION` env var / `.node-version`, *not* a
-`nodeVersion:` key, which Render's blueprint spec does not have). Full phone-friendly
-steps: [`DEPLOY-FREE.md`](DEPLOY-FREE.md).
+The image (`node:22-bookworm`) builds the React client, installs server deps from the lockfile, and runs `node src/index.js` on port 3001. Data lives in Firestore, so no persistent volume is needed (set `UPLOAD_DIR` + a volume only if you want local upload fallback to survive restarts).
+
+### Option 3 — Google Cloud Run (Mumbai region)
+
+```bash
+PROJECT=your-project-id
+REGION=asia-south1            # Mumbai — low latency for India
+SA=cafe-qr@$PROJECT.iam.gserviceaccount.com
+
+gcloud iam service-accounts create cafe-qr --project=$PROJECT
+gcloud projects add-iam-policy-binding $PROJECT \
+  --member="serviceAccount:$SA" --role="roles/datastore.user"
+gcloud projects add-iam-policy-binding $PROJECT \
+  --member="serviceAccount:$SA" --role="roles/storage.objectAdmin"
+
+gcloud run deploy cafe-qr --source . --region $REGION --port 3001 \
+  --allow-unauthenticated --max-instances=1 \   # required: Socket.IO needs one long-lived instance
+  --service-account=$SA \
+  --set-env-vars FIREBASE_PROJECT_ID=$PROJECT,JWT_SECRET=$(openssl rand -hex 32),PUBLIC_URL=https://<your-domain>
+```
+
+(Cloud Run needs the Blaze plan + a billing account; within the free tier it can cost $0. The attached service account replaces any key file.)
+
+### Self-hosting notes
 
 1. `npm run build` in `client/`, then run `server/` with `npm start` (or PM2/forever).
-2. Set `PUBLIC_URL=https://your-domain` **before** printing QR codes so they encode
-   the public origin.
-3. Set a strong `JWT_SECRET`, `NODE_ENV=production`.
-4. Terminate TLS (nginx/caddy) in front; proxy `/`, `/socket.io` (WebSocket!), and
-   `/uploads` to the app port.
-5. Schedule backups: `GET /api/system/backup` downloads a JSON export (or enable
-   Firestore scheduled backups in the Firebase Console).
-6. Dish/logo uploads go to Firebase Storage when a bucket is configured
-   (`FIREBASE_STORAGE_BUCKET`), with a local-disk fallback for development.
+2. Set `PUBLIC_URL=https://your-domain` **before** printing QR codes so they encode the public origin, and set a strong `JWT_SECRET` with `NODE_ENV=production`.
+3. Terminate TLS (nginx/caddy) in front; proxy `/`, `/socket.io` (WebSocket!), and `/uploads` to the app port.
+4. Schedule backups: `GET /api/system/backup` downloads a JSON export (or enable Firestore scheduled backups in the Firebase Console).
+5. Dish/logo uploads go to Firebase Storage when a bucket is configured (`FIREBASE_STORAGE_BUCKET`), with a local-disk fallback for development.
+
+> Legacy note: `fly.toml` remains in the repo from an older SQLite-based setup and is **not** the recommended path — the live app runs on Firestore via Render/Docker/Cloud Run above.
+
+---
 
 ## Security highlights
 
-* bcrypt password hashing (cost 10) · JWT bearer auth · role gate on **every** mutating endpoint
-* Firestore access is server-side only (Admin SDK; production-mode deny-all rules, IAM-secured) · JSON body limits · upload MIME/size filters
+* bcrypt password hashing (cost 10) · JWT bearer auth · role gate on **every** mutating endpoint · server-side pricing/validation
+* Firestore access is server-side only via the Admin SDK (browser clients never talk to Firestore directly; keep production deny-all rules) · JSON body limits · upload MIME/size filters
+* The Firebase service-account key is **never committed** (`server/secrets/` is git-ignored; on Render it lives only in a secret env var / Secret File) — rotate it in the Firebase Console if it is ever shared
 * Table identification requires an unguessable ≥128-bit secret token (regenerable = instant revocation)
 * Refunds require manager+ · voids & manual discounts audited · full activity log · payment references stored
 
 ---
 
 ### License
+
 MIT — built as a complete reference implementation.
