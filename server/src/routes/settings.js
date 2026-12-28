@@ -9,8 +9,9 @@ const express = require('express');
 const path = require('path');
 const multer = require('multer');
 const store = require('../store');
-const { requireAuth, requireRole, audit } = require('../auth');
-const { getSettings, notify, getIO } = require('../util');
+const { requireAuth, requireRole, audit, invalidateUserCache } = require('../auth');
+const { getSettings, invalidateSettings, notify, getIO } = require('../util');
+const { invalidateMenuCache } = require('./public');
 const { resetDemoData } = require('../demoData');
 
 const router = express.Router();
@@ -57,6 +58,7 @@ router.put('/', requireAuth, requireRole(...OWNER), ah(async (req, res) => {
   if (!Object.keys(patch).length) return res.status(400).json({ error: 'No changes provided' });
   patch.updated_at = store.nowISO();
   await store.update('settings', 1, patch);
+  invalidateSettings();
   await audit(req, 'settings_update', Object.keys(body).join(', '));
   res.json(await getSettings());
 }));
@@ -67,6 +69,7 @@ router.post('/logo', requireAuth, requireRole(...OWNER), logoUpload.single('logo
   const filename = `logo-${Date.now()}${path.extname(req.file.originalname) || '.png'}`;
   const url = await store.uploadBuffer(req.file.buffer, filename, req.file.mimetype);
   await store.update('settings', 1, { logo: url, updated_at: store.nowISO() });
+  invalidateSettings();
   await audit(req, 'logo_upload', url);
   res.json({ logo: url, settings: await getSettings() });
 }));
@@ -127,6 +130,7 @@ router.delete('/branches/:id', requireAuth, requireRole(...OWNER), ah(async (req
     ...tables.map((t) => store.update('tables', t.id, { branch_id: null })),
     ...users.map((u) => store.update('users', u.id, { branch_id: null })),
   ]);
+  users.forEach((u) => invalidateUserCache(u.id));
   await store.remove('branches', b.id);
   await audit(req, 'branch_delete', b.name);
   res.json({ message: 'Branch removed' });
@@ -220,6 +224,9 @@ router.post('/system/restore', requireAuth, requireRole('super_admin'), (req, re
         const maxId = cols[name].reduce((m, d) => Math.max(m, Number(d.id) || 0), 0);
         if (maxId > 0) await store.setEntityCounter(name, maxId);
       }
+      invalidateSettings();
+      invalidateUserCache();
+      invalidateMenuCache();
       await audit(req, 'database_restore', 'Backup restored');
       await notify('system', 'Database restored', 'A backup was restored by ' + req.user.name, null);
       res.json({ message: 'Database restored successfully', settings: await getSettings() });

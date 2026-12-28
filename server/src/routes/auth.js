@@ -1,26 +1,55 @@
 const express = require('express');
 const store = require('../store');
-const { hashPassword, verifyPassword, signToken, publicUser, requireAuth, audit } = require('../auth');
+const { hashPassword, verifyPassword, signToken, publicUser, requireAuth, audit, invalidateUserCache } = require('../auth');
 
 const router = express.Router();
 const ah = store.ah;
+
+/**
+ * Find a user by email with one targeted query instead of listing all
+ * users. Emails are stored lower-cased (register/staff create), so the
+ * normalised lookup hits in the normal case. The two fallbacks only run
+ * when it misses (legacy mixed-case rows) and preserve the old
+ * case-insensitive behaviour exactly.
+ */
+async function findUserByEmail(email) {
+  const raw = String(email).trim();
+  const lowered = raw.toLowerCase();
+  let user = await store.findOneWhere('users', 'email', lowered);
+  if (!user && raw !== lowered) user = await store.findOneWhere('users', 'email', raw);
+  if (!user) {
+    const users = await store.list('users');
+    user = users.find((u) => String(u.email || '').toLowerCase() === lowered) || null;
+  }
+  return user;
+}
 
 /** POST /api/auth/login */
 router.post('/login', ah(async (req, res) => {
   const { email, password } = req.body || {};
   if (!email || !password) return res.status(400).json({ error: 'Email and password are required' });
-  const users = await store.list('users');
-  const user = users.find((u) => String(u.email || '').toLowerCase() === String(email).trim().toLowerCase());
+  const user = await findUserByEmail(email);
   if (!user || !verifyPassword(password, user.password_hash)) {
     return res.status(401).json({ error: 'Invalid email or password' });
   }
   if (!user.is_active) return res.status(403).json({ error: 'This account has been deactivated. Contact the owner.' });
-  const updated = await store.update('users', user.id, { last_login: store.nowISO() });
-  await store.add('activity_logs', {
-    user_id: user.id, action: 'login', details: `Logged in as ${user.role}`,
-    ip: req.headers['x-forwarded-for'] || req.socket.remoteAddress || '',
-    created_at: store.nowISO(),
-  });
+  // Persist last_login + audit entry in ONE batch write (was: update + add,
+  // plus an extra getById read inside store.update).
+  const now = store.nowISO();
+  const activityId = await store.reserveIds('activity_logs', 1);
+  await store.commitWrites([
+    { type: 'update', ref: store.ref('users', user.id), data: { last_login: now } },
+    {
+      type: 'set', ref: store.ref('activity_logs', activityId),
+      data: {
+        id: activityId, user_id: user.id, action: 'login', details: `Logged in as ${user.role}`,
+        ip: req.headers['x-forwarded-for'] || req.socket.remoteAddress || '',
+        created_at: now,
+      },
+    },
+  ]);
+  invalidateUserCache(user.id);
+  const updated = { ...user, last_login: now };
   res.json({ token: signToken(updated), user: publicUser(updated) });
 }));
 
@@ -59,6 +88,7 @@ router.post('/change-password', requireAuth, ah(async (req, res) => {
   const user = await store.getById('users', req.user.id);
   if (!user || !verifyPassword(current_password, user.password_hash)) return res.status(401).json({ error: 'Current password is incorrect' });
   await store.update('users', user.id, { password_hash: hashPassword(new_password) });
+  invalidateUserCache(user.id);
   await audit(req, 'change_password', 'Password changed');
   res.json({ message: 'Password updated successfully' });
 }));

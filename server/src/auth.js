@@ -5,6 +5,7 @@
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const store = require('./store');
+const cache = require('./cache');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'cafe-qr-dev-secret-change-me-in-production';
 const JWT_EXPIRES = process.env.JWT_EXPIRES || '12h';
@@ -24,6 +25,28 @@ function publicUser(u) {
   return rest;
 }
 
+const USER_CACHE_TTL = 60000;
+
+/**
+ * Fetch a user by id, cached in memory for 60s. optionalAuth runs on every
+ * request, so this avoids a Firestore read per API call. Any code that
+ * changes a user (staff edit/deactivate, password change, login) must call
+ * invalidateUserCache(id) — the TTL is only a backstop.
+ */
+async function getCachedUser(id) {
+  const key = `user:${id}`;
+  const hit = cache.get(key);
+  if (hit !== undefined) return hit;
+  const user = await store.getById('users', id);
+  cache.set(key, user, USER_CACHE_TTL);
+  return user;
+}
+
+function invalidateUserCache(id) {
+  if (id === undefined || id === null) cache.clearAll();
+  else cache.invalidate(`user:${id}`);
+}
+
 /** Attaches req.user when a valid token is present (never rejects). */
 async function optionalAuth(req, _res, next) {
   try {
@@ -31,7 +54,7 @@ async function optionalAuth(req, _res, next) {
     const token = header.startsWith('Bearer ') ? header.slice(7) : null;
     if (token) {
       const payload = jwt.verify(token, JWT_SECRET);
-      const user = await store.getById('users', payload.id);
+      const user = await getCachedUser(payload.id);
       if (user && user.is_active) req.user = user;
     }
   } catch (_) { /* invalid token = anonymous */ }
@@ -66,4 +89,4 @@ async function audit(req, action, details = '') {
   } catch (e) { console.error('audit failed', e.message); }
 }
 
-module.exports = { JWT_SECRET, ROLES, hashPassword, verifyPassword, signToken, publicUser, optionalAuth, requireAuth, requireRole, audit };
+module.exports = { JWT_SECRET, ROLES, hashPassword, verifyPassword, signToken, publicUser, optionalAuth, requireAuth, requireRole, audit, getCachedUser, invalidateUserCache };

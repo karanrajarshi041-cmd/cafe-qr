@@ -7,6 +7,8 @@ const path = require('path');
 const multer = require('multer');
 const store = require('../store');
 const { requireAuth, requireRole, audit } = require('../auth');
+const { invalidateMenuCache } = require('./public');
+const { invalidateRecipeCache } = require('./orders');
 
 const router = express.Router();
 const ah = store.ah;
@@ -164,6 +166,7 @@ router.post('/categories', requireAuth, requireRole(...ADMIN_ROLES), ah(async (r
     is_active: is_active === false ? 0 : 1,
     created_at: store.nowISO(),
   });
+  invalidateMenuCache();
   await audit(req, 'category_create', name);
   res.status(201).json(cat);
 }));
@@ -183,6 +186,7 @@ router.put('/categories/:id', requireAuth, requireRole(...ADMIN_ROLES), ah(async
     sort_order: sort_order !== undefined ? Number(sort_order) || 0 : cat.sort_order,
     is_active: is_active !== undefined ? (is_active ? 1 : 0) : cat.is_active,
   });
+  invalidateMenuCache();
   await audit(req, 'category_update', String(name || cat.name));
   res.json(updated);
 }));
@@ -194,6 +198,7 @@ router.delete('/categories/:id', requireAuth, requireRole(...ADMIN_ROLES), ah(as
   const dishes = await store.findWhere('dishes', 'category_id', Number(cat.id));
   await Promise.all(dishes.map((d) => store.update('dishes', d.id, { category_id: null, updated_at: store.nowISO() })));
   await store.remove('categories', cat.id);
+  invalidateMenuCache();
   await audit(req, 'category_delete', cat.name);
   res.json({ message: 'Category deleted' });
 }));
@@ -246,6 +251,7 @@ router.post('/dishes', requireAuth, requireRole(...ADMIN_ROLES), upload.single('
     updated_at: store.nowISO(),
   };
   const created = await store.add('dishes', doc);
+  invalidateMenuCache();
   await audit(req, 'dish_create', doc.dish_name);
   res.status(201).json(await dishRow(created.id));
 }));
@@ -266,6 +272,7 @@ router.put('/dishes/:id', requireAuth, requireRole(...ADMIN_ROLES), upload.singl
   if (Object.keys(values).length) {
     values.updated_at = store.nowISO();
     await store.update('dishes', existing.id, values);
+    invalidateMenuCache();
   }
   await audit(req, 'dish_update', existing.dish_name);
   res.json(await dishRow(existing.id));
@@ -279,6 +286,7 @@ router.patch('/dishes/:id/availability', requireAuth, requireRole(...ADMIN_ROLES
   const dish = await store.getById('dishes', req.params.id);
   if (!dish || dish.deleted_at) return res.status(404).json({ error: 'Dish not found' });
   await store.update('dishes', dish.id, { availability_status: status, updated_at: store.nowISO() });
+  invalidateMenuCache();
   await audit(req, 'dish_availability', `${dish.dish_name} → ${status}`);
   res.json(await dishRow(dish.id));
 }));
@@ -310,6 +318,7 @@ router.post('/dishes/bulk', requireAuth, requireRole(...ADMIN_ROLES), ah(async (
     const d = await store.getById('dishes', id);
     if (d && !d.deleted_at) { await store.update('dishes', id, patch); n++; }
   }
+  if (n > 0) invalidateMenuCache();
   await audit(req, 'dish_bulk', `${action} × ${idList.length}`);
   res.json({ message: `${n} dish(s) ${verb}` });
 }));
@@ -319,6 +328,7 @@ router.delete('/dishes/:id', requireAuth, requireRole(...ADMIN_ROLES), ah(async 
   const dish = await store.getById('dishes', req.params.id);
   if (!dish || dish.deleted_at) return res.status(404).json({ error: 'Dish not found' });
   await store.update('dishes', dish.id, { deleted_at: store.nowISO(), updated_at: store.nowISO() });
+  invalidateMenuCache();
   await audit(req, 'dish_delete', dish.dish_name);
   res.json({ message: `"${dish.dish_name}" deleted from menu` });
 }));
@@ -338,6 +348,7 @@ router.put('/dishes/:id/recipe', requireAuth, requireRole(...ADMIN_ROLES, 'kitch
     seen.add(Number(ing.id));
     await store.add('recipes', { dish_id: dish.id, ingredient_id: ing.id, quantity: Number(it.quantity) });
   }
+  invalidateRecipeCache();
   await audit(req, 'dish_recipe', dish.dish_name);
   res.json({ message: 'Recipe saved' });
 }));

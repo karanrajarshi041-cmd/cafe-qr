@@ -28,8 +28,7 @@ export default function Inventory() {
     if (lowOnly) params.set('low', '1');
     api.get(`/inventory?${params}`).then(setRows).catch(e => toast.error(e.message)).finally(() => setLoading(false));
   }, [q, lowOnly, toast]);
-  useEffect(() => { const t = setTimeout(load, q ? 250 : 0); return () => clearTimeout(t); }, [load, q]);
-  useEffect(() => { load(); }, [load, events]);
+  useEffect(() => { const t = setTimeout(load, q ? 250 : 0); return () => clearTimeout(t); }, [load, q, events]);
 
   const lowCount = rows.filter(r => r.is_low).length;
 

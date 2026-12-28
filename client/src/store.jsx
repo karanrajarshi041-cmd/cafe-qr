@@ -124,7 +124,14 @@ export function RealtimeProvider({ children }) {
   const soundOn = useRef(localStorage.getItem('cafe_sound') !== 'off');
   const [sound, setSoundState] = useState(soundOn.current);
   const setSound = (v) => { soundOn.current = v; localStorage.setItem('cafe_sound', v ? 'on' : 'off'); setSoundState(v); };
-  const bump = useCallback(() => setEvents(e => e + 1), []);
+  // Coalesce bursts of realtime events into one page reload (a single
+  // order action emits several events; without this each one re-fetched
+  // full lists from Firestore via the server).
+  const bumpTimer = useRef(null);
+  const bump = useCallback(() => {
+    if (bumpTimer.current) clearTimeout(bumpTimer.current);
+    bumpTimer.current = setTimeout(() => setEvents(e => e + 1), 400);
+  }, []);
 
   useEffect(() => {
     const s = getSocket();

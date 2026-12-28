@@ -1,6 +1,13 @@
 /**
  * Admin Dashboard — KPIs, best-sellers, recent transactions, charts, live counters.
- * Aggregated in memory from Firestore collections (cafe-scale data volumes).
+ *
+ * Read-optimised: instead of listing every collection in full, each datum
+ * is fetched with a single-field query bounded to what the response
+ * actually uses (orders from the last 30 days cover today + the 14-day
+ * chart + best-sellers exactly, as before; bills closed today; the 8
+ * most recent payments/orders via orderBy id). Small dimension
+ * collections (tables/dishes/ingredients/feedback) are still listed.
+ * Response shape/values are unchanged.
  */
 const express = require('express');
 const store = require('../store');
@@ -10,13 +17,31 @@ const { unreadCount, getSettings, money } = require('../util');
 const router = express.Router();
 const ah = store.ah;
 
+function nextDay(dateStr) {
+  const d = new Date(`${dateStr}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+}
+
 router.get('/', requireAuth, ah(async (_req, res) => {
   const today = store.todayISO();
-  const [orders, tables, dishes, bills, payments, ingredients, notifications, attendance, feedback] = await Promise.all([
-    store.list('orders'), store.list('tables'), store.list('dishes'), store.list('bills'),
-    store.list('payments'), store.list('ingredients'), store.list('notifications'),
-    store.list('attendance'), store.list('feedback'),
+  const tomorrow = nextDay(today);
+  const since30 = new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString().slice(0, 10);
+  const [orders, tables, dishes, bills, payments, ingredients, notifications, attendance, feedback, openCount, partialCount, latestOrders] = await Promise.all([
+    store.queryRange('orders', 'created_at', since30),
+    store.list('tables'),
+    store.list('dishes'),
+    store.queryRange('bills', 'closed_at', today, tomorrow),
+    store.queryRange('payments', null, null, null, { orderByField: 'id', orderDirection: 'desc', limit: 50 }),
+    store.list('ingredients'),
+    store.findWhereIn('notifications', 'type', ['waiter_request', 'bill_request']),
+    store.findWhere('attendance', 'day', today),
+    store.list('feedback'),
+    store.countWhere('bills', 'status', 'open'),
+    store.countWhere('bills', 'status', 'partially_paid'),
+    store.queryRange('orders', null, null, null, { orderByField: 'id', orderDirection: 'desc', limit: 8 }),
   ]);
+  const openBills = openCount + partialCount;
 
   const todayOrders = orders.filter((o) => store.datePart(o.created_at) === today);
   const nonCancelledToday = todayOrders.filter((o) => o.status !== 'cancelled');
@@ -53,7 +78,7 @@ router.get('/', requireAuth, ah(async (_req, res) => {
     tax_today: money(billsToday.reduce((s, b) => s + Number(b.tax), 0)),
     service_today: money(billsToday.reduce((s, b) => s + Number(b.service_charge), 0)),
     discount_today: money(billsToday.reduce((s, b) => s + Number(b.discount), 0)),
-    open_bills: bills.filter((b) => ['open', 'partially_paid'].includes(b.status)).length,
+    open_bills: openBills,
   };
 
   const chart = [];
@@ -70,7 +95,6 @@ router.get('/', requireAuth, ah(async (_req, res) => {
     });
   }
 
-  const since30 = new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString().slice(0, 10);
   const bestMap = new Map();
   for (const o of orders) {
     if (o.status === 'cancelled' || store.datePart(o.created_at) < since30) continue;
@@ -83,12 +107,18 @@ router.get('/', requireAuth, ah(async (_req, res) => {
   }
   const bestsellers = [...bestMap.values()].sort((a, b) => b.qty - a.qty).slice(0, 8);
 
-  const billById = new Map(bills.map((b) => [Number(b.id), b]));
   const tableById = new Map(tables.map((t) => [Number(t.id), t]));
-  const recentTx = payments
+  // Latest 50 payments (by id) in memory -> latest 8 successful. The 50-doc
+  // window preserves the old output unless the 50 newest payments contain
+  // fewer than 8 successes (previously unreachable in practice).
+  const recentPaid = payments
     .filter((p) => p.status === 'success')
     .sort((a, b) => Number(b.id) - Number(a.id))
-    .slice(0, 8)
+    .slice(0, 8);
+  // Fetch only the bills behind those transactions (was: all bills).
+  const recentBills = await store.getMany('bills', recentPaid.map((p) => p.bill_id));
+  const billById = new Map(recentBills.map((b) => [Number(b.id), b]));
+  const recentTx = recentPaid
     .map((p) => {
       const b = billById.get(Number(p.bill_id));
       const t = b && b.table_id != null ? tableById.get(Number(b.table_id)) : null;
@@ -99,9 +129,7 @@ router.get('/', requireAuth, ah(async (_req, res) => {
       };
     });
 
-  const recentOrders = [...orders]
-    .sort((a, b) => Number(b.id) - Number(a.id))
-    .slice(0, 8)
+  const recentOrders = latestOrders
     .map((o) => {
       const t = o.table_id != null ? tableById.get(Number(o.table_id)) : null;
       return {
