@@ -1,6 +1,6 @@
 CREATE TABLE settings (
   id INTEGER PRIMARY KEY CHECK (id = 1),
-  cafe_name TEXT NOT NULL DEFAULT 'Aroma Cafe',
+  cafe_name TEXT NOT NULL DEFAULT 'G.D. & Co. Cafe',
   tagline TEXT DEFAULT 'Freshly Brewed Happiness',
   logo TEXT,
   address TEXT, phone TEXT, email TEXT,

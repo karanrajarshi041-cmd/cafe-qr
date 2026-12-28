@@ -108,9 +108,9 @@ function happyHourActive(settings) {
 }
 
 const SETTINGS_DEFAULTS = {
-  cafe_name: 'Aroma Cafe',
+  cafe_name: 'G.D. & Co. Cafe',
   tagline: 'Freshly Brewed Happiness',
-  logo: null,
+  logo: '/uploads/logo.png',
   address: null, phone: null, email: null,
   primary_color: '#7c4a21',
   accent_color: '#d99b2f',
@@ -138,7 +138,18 @@ async function getSettings() {
   if (!s) {
     s = await store.setWithId('settings', 1, { ...SETTINGS_DEFAULTS, updated_at: store.nowISO() });
   }
-  return { ...SETTINGS_DEFAULTS, ...s };
+  const merged = { ...SETTINGS_DEFAULTS, ...s };
+  // One-time rebrand for databases created before the cafe name changed.
+  if (!merged.cafe_name || merged.cafe_name === 'Aroma Cafe') {
+    merged.cafe_name = SETTINGS_DEFAULTS.cafe_name;
+  }
+  if (!merged.logo) merged.logo = SETTINGS_DEFAULTS.logo;
+  if (merged.invoice_footer) {
+    merged.invoice_footer = String(merged.invoice_footer)
+      .replace(/AROMA CAFE/g, 'G.D. & CO. CAFE')
+      .replace(/Aroma Cafe/g, SETTINGS_DEFAULTS.cafe_name);
+  }
+  return merged;
 }
 
 /** Round money to 2 decimals. */

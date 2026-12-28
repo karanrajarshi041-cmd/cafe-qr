@@ -33,9 +33,9 @@ async function main() {
 
   /* ------------------------------- Settings ------------------------------- */
   await store.setWithId('settings', 1, {
-    cafe_name: 'Aroma Cafe',
+    cafe_name: 'G.D. & Co. Cafe',
     tagline: 'Freshly Brewed Happiness',
-    logo: null,
+    logo: '/uploads/logo.png',
     address: '21 Park Street, Kolkata — 700016',
     phone: '+91 98300 12345',
     email: 'hello@aromacafe.com',
@@ -44,7 +44,7 @@ async function main() {
     currency: 'INR',
     gst_enabled: 1, gst_percent: 5,
     service_charge_enabled: 1, service_charge_percent: 5,
-    invoice_footer: 'Thank you for visiting Aroma Cafe! Please come again.',
+    invoice_footer: 'Thank you for visiting G.D. & Co. Cafe! Please come again.',
     qr_color: '#3b2314', qr_bg_color: '#ffffff',
     whatsapp_enabled: 1, whatsapp_number: '919830012345',
     happy_hour_enabled: 1, happy_hour_start: '16:00', happy_hour_end: '18:00', happy_hour_percent: 10,
@@ -139,7 +139,7 @@ async function main() {
     ['Chocolate Chip Pastry', 'Buttery pastry packed with dark chocolate chips.', 'Desserts', 'veg', 99, null, 5, 'dessert-3.jpg', 0, 'sold_out', [], [], 0, 0, 0],
     ['Belgian Chocolate Brownie', 'Fudgy brownie topped with Belgian chocolate drizzle and nuts.', 'Desserts', 'veg', 169, null, 8, 'dessert-4.jpg', 0, 'available', [{ name: 'Ice Cream Scoop', price: 40 }], [], 0, 0, 0],
     ["Chef's Special Chicken Platter", 'A royal platter of butter chicken, handi curry, 2 naans, rice and dessert.', 'Special Items', 'non-veg', 499, 449, 30, 'main-2.jpg', 1, 'available', [], [{ name: 'For 1', price_delta: 0 }, { name: 'For 2', price_delta: 350 }], 1, 1, 0],
-    ['Aroma Signature Combo', 'Grilled chicken burger + fries + cold coffee — the café bestseller combo.', 'Special Items', 'non-veg', 349, 299, 18, 'burger-4.jpg', 1, 'available', [], [], 1, 0, 0],
+    ['G.D. Signature Combo', 'Grilled chicken burger + fries + cold coffee — the café bestseller combo.', 'Special Items', 'non-veg', 349, 299, 18, 'burger-4.jpg', 1, 'available', [], [], 1, 0, 0],
     ['Birthday Brownie Sundae', 'Brownie, two scoops, whipped cream, sprinkles and a candle on request.', 'Special Items', 'veg', 249, null, 10, 'dessert-4.jpg', 0, 'available', CREAM, [], 0, 0, 0],
     ['Happy Hour Coffee Combo', 'Any cold coffee + 2 samosas at happy-hour pricing (4–6 PM).', 'Special Items', 'veg', 199, 149, 8, 'coffee-4.jpg', 0, 'available', [], [], 0, 0, 0],
     ['Secret Off-Menu Burger', 'Ask your waiter — the kitchen experiments only.', 'Special Items', 'veg', 259, null, 15, 'burger-3.jpg', 0, 'hidden', [], [], 0, 0, 0],

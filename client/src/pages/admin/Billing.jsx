@@ -222,7 +222,8 @@ function BillDetail({ id, onClose, onChanged }) {
 
       {/* Printable invoice (visible only in print) */}
       <div className="invoice-print" ref={printRef}>
-        <h2 style={{ textAlign: 'center', margin: 0 }}>AROMA CAFE — TAX INVOICE</h2>
+        <img src="/logo.png" alt="G.D. & Co. Cafe logo" style={{ height: 72, width: 72, objectFit: 'cover', borderRadius: '50%', display: 'block', margin: '0 auto 8px' }} />
+        <h2 style={{ textAlign: 'center', margin: 0 }}>G.D. & CO. CAFE — TAX INVOICE</h2>
         <p style={{ textAlign: 'center', margin: '4px 0' }}>{bill.bill_number} · {bill.table_number ? `Table ${bill.table_number}` : ''} · {fmtDate(bill.created_at)}</p>
         <table>
           <thead><tr><th>Item</th><th className="right">Qty</th><th className="right">Rate</th><th className="right">Amount</th></tr></thead>
@@ -239,7 +240,7 @@ function BillDetail({ id, onClose, onChanged }) {
             {Number(bill.due) > 0 && <tr><td colSpan={3} className="right">DUE</td><td className="right">{inr(bill.due)}</td></tr>}
           </tbody>
         </table>
-        <p style={{ textAlign: 'center', marginTop: 16 }}>Thank you for visiting Aroma Cafe!</p>
+        <p style={{ textAlign: 'center', marginTop: 16 }}>Thank you for visiting G.D. & Co. Cafe!</p>
       </div>
 
       <div className="space-y-4">
