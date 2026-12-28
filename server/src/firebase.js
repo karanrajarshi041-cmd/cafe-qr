@@ -51,6 +51,32 @@ function readKeyFile(filePath) {
   return null;
 }
 
+/**
+ * Why a credential env var was rejected, in words a non-Google-cloud person
+ * can act on. Everything here is derived from the SHAPE of the value: no
+ * secret, key or email is ever printed.
+ */
+function describeBadJsonEnv(name, raw) {
+  const text = String(raw || '').trim();
+  if (!text) return `${name} is set but empty.`;
+  if (!text.startsWith('{')) {
+    if (/^-{0,2}[\w./\\:]+\.json$/i.test(text) || text.startsWith('/')) {
+      return `${name} contains a FILE PATH, but this variable expects the JSON contents. `
+        + 'Paste the whole key file instead, or rename the variable to GOOGLE_APPLICATION_CREDENTIALS and point it at the file.';
+    }
+    return `${name} does not start with "{" — it is not service-account JSON (a stray quote, prefix or line break?).`;
+  }
+  try {
+    const sa = JSON.parse(text);
+    if (!sa.client_email || !sa.private_key) {
+      return `${name} parsed as JSON but has no "client_email"/"private_key" — is it the right key file?`;
+    }
+    return `${name} could not be used (unknown reason).`;
+  } catch (e) {
+    return `${name} is not valid JSON (${e.message}). Re-copy the key file — Render must receive it exactly as downloaded.`;
+  }
+}
+
 function resolveServiceAccount() {
   // 1) Explicit JSON-string env vars (Render).
   const jsonEnv =
@@ -58,17 +84,33 @@ function resolveServiceAccount() {
     parseServiceAccount(process.env.FIREBASE_SERVICE_ACCOUNT_JSON);
   if (jsonEnv) return { serviceAccount: jsonEnv, source: 'env JSON (GOOGLE_APPLICATION_CREDENTIALS_JSON)' };
 
+  // A JSON env var that is present but unusable used to be ignored silently,
+  // which produced the worst possible failure mode: the server boots, the
+  // health check passes, and EVERY database call fails (login included)
+  // because it quietly fell through to Application Default Credentials.
+  // Surface it loudly instead.
+  const badJson = [
+    ['GOOGLE_APPLICATION_CREDENTIALS_JSON', process.env.GOOGLE_APPLICATION_CREDENTIALS_JSON],
+    ['FIREBASE_SERVICE_ACCOUNT_JSON', process.env.FIREBASE_SERVICE_ACCOUNT_JSON],
+  ].find(([, raw]) => String(raw || '').trim() !== '');
+  const badCredential = badJson ? badJson[0] : null;
+  if (badJson) {
+    console.error(`\n🚨 [firebase] ${describeBadJsonEnv(badJson[0], badJson[1])}`);
+    console.error('   Continuing with the fallback credential sources below; if none of them work');
+    console.error('   the site will still load but every database call (login included) fails.\n');
+  }
+
   const gac = (process.env.GOOGLE_APPLICATION_CREDENTIALS || '').trim();
 
   // 2) GOOGLE_APPLICATION_CREDENTIALS holding raw JSON (old docs' advice).
   const gacJson = parseServiceAccount(gac);
-  if (gacJson) return { serviceAccount: gacJson, source: 'env JSON (GOOGLE_APPLICATION_CREDENTIALS)' };
+  if (gacJson) return { serviceAccount: gacJson, source: 'env JSON (GOOGLE_APPLICATION_CREDENTIALS)', badCredential };
 
   // 3) GOOGLE_APPLICATION_CREDENTIALS holding a file path
   //    (local file, or a Render Secret File such as /etc/secrets/firebase-admin.json).
   if (gac) {
     const fromPath = readKeyFile(path.resolve(gac));
-    if (fromPath) return { serviceAccount: fromPath, source: `key file (${gac})` };
+    if (fromPath) return { serviceAccount: fromPath, source: `key file (${gac})`, badCredential };
     // A non-existent path must not be passed on to ADC blindly — that was
     // the original confusing "boot OK, Firestore fails later" behaviour.
     console.warn(
@@ -81,15 +123,15 @@ function resolveServiceAccount() {
   // 4) Local convenience file (Termux / dev): server/secrets/firebase-admin.json
   const localKey = path.join(__dirname, '..', 'secrets', 'firebase-admin.json');
   const local = readKeyFile(localKey);
-  if (local) return { serviceAccount: local, source: 'server/secrets/firebase-admin.json' };
+  if (local) return { serviceAccount: local, source: 'server/secrets/firebase-admin.json', badCredential };
 
   // 5) ADC (Cloud Run service account, emulator, gcloud login).
-  return { serviceAccount: null, source: 'Application Default Credentials' };
+  return { serviceAccount: null, source: 'Application Default Credentials', badCredential };
 }
 
 const useEmulator = Boolean(process.env.FIRESTORE_EMULATOR_HOST);
-const { serviceAccount, source } = useEmulator
-  ? { serviceAccount: null, source: 'Firestore emulator (no credentials needed)' }
+const { serviceAccount, source, badCredential } = useEmulator
+  ? { serviceAccount: null, source: 'Firestore emulator (no credentials needed)', badCredential: null }
   : resolveServiceAccount();
 
 // Project id: explicit env wins, else the key's project, else (Cloud Run) ADC's.
@@ -140,4 +182,19 @@ try {
   bucket = null;
 }
 
-module.exports = { db, bucket, FieldValue, Timestamp };
+/**
+ * Cheap, safe round-trip used at boot and by GET /api/health?db=1: proves the
+ * credentials, project and database actually work. Without this a broken key
+ * looks exactly like a healthy deployment until someone tries to log in.
+ */
+async function probeFirestore() {
+  const started = Date.now();
+  try {
+    await db.collection('counters').limit(1).get();
+    return { ok: true, ms: Date.now() - started };
+  } catch (error) {
+    return { ok: false, ms: Date.now() - started, error };
+  }
+}
+
+module.exports = { db, bucket, FieldValue, Timestamp, probeFirestore, credentialSource: source, badCredential };

@@ -15,6 +15,8 @@ const jwt = require('jsonwebtoken');
 const store = require('./store');
 const { JWT_SECRET, optionalAuth, getCachedUser } = require('./auth');
 const { setIO, unreadCount, getOrder } = require('./util');
+const { describeDatabaseError } = require('./dbErrors');
+const { probeFirestore } = require('./firebase');
 
 const PORT = Number(process.env.PORT) || 3001;
 const app = express();
@@ -38,7 +40,33 @@ fs.mkdirSync(UPLOAD_DIR, { recursive: true });
 app.use('/uploads', express.static(UPLOAD_DIR, { maxAge: '7d', immutable: true }));
 
 /* ---------------------------------- Routes ----------------------------------- */
-app.get('/api/health', (_req, res) => res.json({ ok: true, time: new Date().toISOString() }));
+/**
+ * GET /api/health                      → liveness (no database touch, so a
+ *                                        Render health check never restarts the
+ *                                        service because Firestore hiccups).
+ * GET /api/health?db=1                 → liveness + a real Firestore read, to
+ *                                        tell "app is down" apart from
+ *                                        "database/credentials are broken".
+ */
+app.get('/api/health', async (req, res) => {
+  const payload = { ok: true, time: new Date().toISOString() };
+  if (req.query.db === undefined) return res.json(payload);
+  const result = await probeFirestore();
+  if (result.ok) return res.json({ ...payload, db: { ok: true, ms: result.ms } });
+  const described = describeDatabaseError(result.error);
+  console.error('[health] database probe failed:', result.error);
+  return res.status(503).json({
+    ...payload,
+    ok: false,
+    db: {
+      ok: false,
+      ms: result.ms,
+      code: described ? described.body.code : 'UNKNOWN',
+      error: described ? described.body.error : 'Database unreachable',
+      hint: described ? described.body.hint : undefined,
+    },
+  });
+});
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/menu', require('./routes/menu'));
 app.use('/api/public', require('./routes/public'));
@@ -77,8 +105,23 @@ app.use((err, req, res, _next) => {
   if (err.code === 'LIMIT_FILE_SIZE') return res.status(400).json({ error: 'File too large (max 5MB)' });
   if (err.name === 'MulterError') return res.status(400).json({ error: err.message });
   if (err.type === 'entity.too.large') return res.status(413).json({ error: 'Request body too large' });
+
+  // Database failures (bad/expired credentials, quota, missing database, …)
+  // used to surface as an anonymous "Internal server error" while the real
+  // reason stayed in the logs. Answer with the status code + what to check so
+  // a staff member (or whoever can read the screen) can report something
+  // actionable. No secrets are exposed — only the gRPC status name.
+  const dbError = describeDatabaseError(err);
+  if (dbError) {
+    console.error(`[ERROR] ${req.method} ${req.originalUrl} → ${dbError.body.code}:`, err.message);
+    return res.status(dbError.status).json(dbError.body);
+  }
+
   console.error('[ERROR]', err);
-  res.status(500).json({ error: process.env.NODE_ENV === 'production' ? 'Internal server error' : (err.message || 'Internal server error') });
+  res.status(500).json({
+    error: process.env.NODE_ENV === 'production' ? 'Internal server error' : (err.message || 'Internal server error'),
+    ...(process.env.NODE_ENV === 'production' ? {} : { name: err.name, stack: err.stack }),
+  });
 });
 
 /* -------------------------------- Socket.IO ----------------------------------- */
@@ -127,6 +170,25 @@ if (require.main === module) {
     console.log(`  → Frontend:   ${hasClient ? `served from ${CLIENT_DIST}` : 'not built (run npm run build in client/)'}`);
     console.log(`  → Database:   Cloud Firestore (project: ${process.env.FIREBASE_PROJECT_ID || '(from service account)'})`);
     console.log(`  → Default login: ${process.env.SEED_ADMIN_EMAIL || 'admin@aromacafe.com'} / ${process.env.SEED_ADMIN_PASSWORD || 'admin123'}\n`);
+
+    // Prove the database really works, instead of discovering it on the first
+    // login attempt. A broken key / wrong project / exhausted quota would
+    // otherwise look like a perfectly healthy deployment whose login "just
+    // says Internal server error".
+    probeFirestore().then((result) => {
+      if (result.ok) {
+        console.log(`  ✓ [firebase] Firestore reachable (${result.ms} ms)`);
+        return;
+      }
+      const described = describeDatabaseError(result.error);
+      console.error('\n🚨 [firebase] Firestore is NOT reachable — every database call will fail');
+      console.error(`   (staff login, menus, orders) although /api/health stays green.`);
+      console.error(`   code: ${described ? described.body.code : 'UNKNOWN'}`);
+      console.error(`   ${described ? described.body.error : (result.error && result.error.message) || result.error}`);
+      if (described) console.error(`   fix:  ${described.body.hint}`);
+      console.error('   Re-check FIREBASE_PROJECT_ID + GOOGLE_APPLICATION_CREDENTIALS_JSON');
+      console.error('   (DEPLOY-FREE.md → Troubleshooting) and run GET /api/health?db=1.\n');
+    });
   });
 
   let shuttingDown = false;
