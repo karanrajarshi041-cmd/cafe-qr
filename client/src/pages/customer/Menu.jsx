@@ -223,7 +223,7 @@ export default function CustomerMenu() {
       <header className="sticky top-0 z-40 bg-cafe-950 text-white shadow-lg">
         <div className="max-w-3xl mx-auto px-4 py-3 flex items-center gap-3">
           <div className="h-10 w-10 rounded-xl bg-gold text-cafe-950 flex items-center justify-center font-display font-bold overflow-hidden shrink-0">
-            {cafe.logo ? <img src={cafe.logo} alt="" className="h-full w-full object-cover" /> : '☕'}
+            <img src={cafe.logo || '/logo.png'} alt="G.D. & Co. Cafe logo" className="h-full w-full object-cover" />
           </div>
           <div className="min-w-0 flex-1">
             <p className="font-display font-bold leading-tight truncate">{cafe.name}</p>

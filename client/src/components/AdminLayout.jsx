@@ -3,7 +3,7 @@ import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard, UtensilsCrossed, LayoutList, QrCode, ChefHat, Receipt, Users,
   Package, UserRound, BarChart3, Bell, Settings as SettingsIcon, LogOut, Menu as MenuIcon,
-  X, Sun, Moon, Volume2, VolumeX, Coffee, KeyRound,
+  X, Sun, Moon, Volume2, VolumeX, KeyRound,
 } from 'lucide-react';
 import { useAuth, useTheme, useRealtime, useToast } from '../store';
 import { api } from '../api';
@@ -53,9 +53,9 @@ export default function AdminLayout() {
   const sidebar = (
     <div className="flex flex-col h-full">
       <div className="px-5 py-5 flex items-center gap-2.5 border-b border-white/10">
-        <div className="p-2 rounded-xl bg-gold/90 text-cafe-950 shadow"><Coffee size={20} /></div>
+        <img src="/logo.png" alt="G.D. & Co. Cafe logo" className="h-11 w-11 rounded-full object-cover bg-[#f8f2e7] shadow shrink-0" />
         <div className="min-w-0">
-          <p className="font-display font-bold text-white leading-tight truncate">Aroma Cafe</p>
+          <p className="font-display font-bold text-white leading-tight truncate">G.D. & Co. Cafe</p>
           <p className="text-[10px] uppercase tracking-widest text-gold/90">QR Ordering Suite</p>
         </div>
       </div>

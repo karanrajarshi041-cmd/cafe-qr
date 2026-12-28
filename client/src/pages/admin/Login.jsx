@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useNavigate, Navigate } from 'react-router-dom';
-import { Coffee, Lock, Mail, ArrowRight } from 'lucide-react';
+import { Lock, Mail, ArrowRight } from 'lucide-react';
 import { useAuth, useToast } from '../../store';
 import { Button, Field, Input } from '../../components/ui';
 
@@ -43,8 +43,8 @@ export default function Login() {
         <div className="absolute -left-16 bottom-10 h-72 w-72 rounded-full bg-cafe-600/20 blur-2xl" />
         <div className="relative">
           <div className="flex items-center gap-3">
-            <span className="p-2.5 rounded-2xl bg-gold text-cafe-950"><Coffee size={26} /></span>
-            <span className="font-display text-2xl font-bold">Aroma Cafe</span>
+            <img src="/logo.png" alt="G.D. & Co. Cafe logo" className="h-14 w-14 rounded-full object-cover bg-[#f8f2e7] shadow" />
+            <span className="font-display text-2xl font-bold">G.D. & Co. Cafe</span>
           </div>
         </div>
         <div className="relative">
@@ -66,8 +66,8 @@ export default function Login() {
       <div className="flex items-center justify-center p-6 bg-cafe-50 dark:bg-[#16110c]">
         <form onSubmit={submit} className="w-full max-w-sm animate-fade-in">
           <div className="lg:hidden flex items-center gap-2.5 mb-8 justify-center">
-            <span className="p-2 rounded-xl bg-cafe-800 text-gold"><Coffee size={22} /></span>
-            <span className="font-display text-xl font-bold dark:text-cafe-50">Aroma Cafe</span>
+            <img src="/logo.png" alt="G.D. & Co. Cafe logo" className="h-11 w-11 rounded-full object-cover bg-[#f8f2e7] shadow" />
+            <span className="font-display text-xl font-bold dark:text-cafe-50">G.D. & Co. Cafe</span>
           </div>
           <h2 className="font-display text-2xl font-bold text-cafe-950 dark:text-cafe-50">Staff Login</h2>
           <p className="text-sm text-cafe-500 mt-1 mb-6">Sign in to manage orders, menu & billing.</p>
