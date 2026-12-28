@@ -1,0 +1,12 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Dish/logo uploads are written through the server's Admin SDK, never by
+    // the client SDK, so direct client access is denied. This is the
+    // production/deny-all posture from DEPLOY-FREE.md's security checklist.
+    // Deploy with:  firebase deploy --only storage
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

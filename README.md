@@ -251,21 +251,51 @@ curl -s -X POST localhost:3001/api/auth/login \
 
 ---
 
-## Deployment notes
+## Deployment — free hosting with Firebase
 
-**Recommended: Cloud Run + Firestore** (same region `asia-south1`). The Express/Socket.IO
-server runs as one long-lived instance; Firestore and Firebase Storage hold the data, so
-no persistent disk is needed:
+The whole app runs on **free tiers**: Cloud Firestore + Firebase Storage (Firebase
+**Spark** plan — free, no billing, no credit card) for the database, and a free app
+host for the Express + Socket.IO server. The server uses the **Admin SDK** and talks
+to Firestore directly, so **no client ever holds Firebase credentials** and the
+Firestore/Storage security rules stay in production/deny-all mode.
+
+👉 **Full step-by-step walkthrough: [`DEPLOY-FREE.md`](./DEPLOY-FREE.md).** It covers
+both free hosts:
+
+| Free host | Plan | Notes |
+|---|---|---|
+| **Render** (easiest, no card) | `free` | One-click blueprint via `render.yaml`. Service sleeps after ~15 min idle (~50 s cold start). |
+| **Google Cloud Run** (best free tier, Mumbai `asia-south1`) | 2M req/mo, scales to zero | Deploy with an attached service account — **no key file needed**. |
+
+> **Correction to older docs:** Firebase **Spark** (free) is enough for Firestore +
+> Storage — you do **not** need the Blaze plan for this app. Cloud Run's free tier
+> needs a billing account *enabled* but costs **$0** within the free quota.
+
+**Two security files ship with the repo** (`firestore.rules` / `storage.rules`, wired
+through `firebase.json`). After creating your Firebase project, lock the database down:
 
 ```bash
-gcloud run deploy cafe-qr-api --source . --region asia-south1 --port 3001 \
-  --allow-unauthenticated --max-instances=1 \
-  --set-env-vars FIREBASE_PROJECT_ID=cafe-qr-73ee8,JWT_SECRET=<strong-secret>,PUBLIC_URL=https://<your-domain>
+# from the repo root, after `firebase login` and `firebase use --add <your-project>`
+firebase deploy --only firestore:rules,storage
 ```
 
-(Cloud Run needs the Blaze plan + a billing account. Attach a service account with
-Firestore/Storage access instead of shipping a key file.) The legacy Fly/Render configs
-remain in the repo but target the old SQLite setup.
+### Docker / any host
+
+The `Dockerfile` builds the React frontend and runs the pure-JS Node server (no native
+modules, no volumes). It needs the Firebase env vars at runtime:
+
+```bash
+docker build -t cafe-qr .
+docker run -p 3001:3001 \
+  -e FIREBASE_PROJECT_ID=... -e FIREBASE_STORAGE_BUCKET=... \
+  -e GOOGLE_APPLICATION_CREDENTIALS='<paste service-account JSON>' \
+  cafe-qr
+```
+
+> **Fly.io** (`fly.toml`) is included for completeness but is **paid only** now —
+> its free tier was retired. Prefer Render or Cloud Run for free hosting.
+
+### Production checklist
 
 1. `npm run build` in `client/`, then run `server/` with `npm start` (or PM2/forever).
 2. Set `PUBLIC_URL=https://your-domain` **before** printing QR codes so they encode

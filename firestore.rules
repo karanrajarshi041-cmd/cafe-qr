@@ -1,0 +1,15 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // The Cafe QR server talks to Firestore ONLY via the Firebase Admin SDK
+    // (server-side, with full privileges). End users and the React client
+    // NEVER hold Firebase credentials, so all direct client access is denied.
+    //
+    // This is the secure "production / deny-all" posture that DEPLOY-FREE.md
+    // tells you to keep. Do NOT loosen these rules — the app does not need
+    // them. Deploy them with:  firebase deploy --only firestore:rules
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
