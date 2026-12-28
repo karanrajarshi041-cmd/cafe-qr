@@ -31,7 +31,12 @@ export default function Login() {
       const u = await login(email, password);
       toast.success(`Welcome back, ${u.name}!`);
       nav('/dashboard', { replace: true });
-    } catch (err) { toast.error(err.message); }
+    } catch (err) {
+      // The API explains database problems (quota, credentials, missing
+      // database) with a short "what to check" hint — worth showing at login.
+      const hint = err?.data?.hint;
+      toast.error(hint ? `${err.message} ${hint}` : err.message);
+    }
     finally { setBusy(false); }
   };
 

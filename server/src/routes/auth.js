@@ -33,21 +33,34 @@ router.post('/login', ah(async (req, res) => {
     return res.status(401).json({ error: 'Invalid email or password' });
   }
   if (!user.is_active) return res.status(403).json({ error: 'This account has been deactivated. Contact the owner.' });
+
   // Persist last_login + audit entry in ONE batch write (was: update + add,
   // plus an extra getById read inside store.update).
+  //
+  // IMPORTANT: this bookkeeping must never block a correct password. A
+  // Firestore write can legitimately fail while the app is healthy — daily
+  // free-tier write quota exhausted, a transient outage, a missing counter
+  // doc — and that used to bubble up as "500 Internal server error" on the
+  // login screen even though the credentials were fine. Losing one audit row
+  // is very much better than locking every staff member out, so failures are
+  // logged and ignored.
   const now = store.nowISO();
-  const activityId = await store.reserveIds('activity_logs', 1);
-  await store.commitWrites([
-    { type: 'update', ref: store.ref('users', user.id), data: { last_login: now } },
-    {
-      type: 'set', ref: store.ref('activity_logs', activityId),
-      data: {
-        id: activityId, user_id: user.id, action: 'login', details: `Logged in as ${user.role}`,
-        ip: req.headers['x-forwarded-for'] || req.socket.remoteAddress || '',
-        created_at: now,
+  try {
+    const activityId = await store.reserveIds('activity_logs', 1);
+    await store.commitWrites([
+      { type: 'update', ref: store.ref('users', user.id), data: { last_login: now } },
+      {
+        type: 'set', ref: store.ref('activity_logs', activityId),
+        data: {
+          id: activityId, user_id: user.id, action: 'login', details: `Logged in as ${user.role}`,
+          ip: req.headers['x-forwarded-for'] || req.socket.remoteAddress || '',
+          created_at: now,
+        },
       },
-    },
-  ]);
+    ]);
+  } catch (e) {
+    console.warn('[auth] login bookkeeping write failed (sign-in allowed anyway):', e && (e.code || e.message));
+  }
   invalidateUserCache(user.id);
   const updated = { ...user, last_login: now };
   res.json({ token: signToken(updated), user: publicUser(updated) });

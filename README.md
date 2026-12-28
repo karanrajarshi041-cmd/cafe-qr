@@ -31,7 +31,7 @@ reports — from one responsive dashboard, with real-time updates throughout.
 | **Database** | Firebase **Firestore** — project `cafe-qr-30237`, seeded demo data (7 staff users, 7 categories, 36 dishes, 12 tables, 217 orders…) |
 | **File uploads** | Firebase **Storage** (`cafe-qr-30237.firebasestorage.app`), local-disk fallback for dev |
 | **Credentials** | Service-account JSON passed to Render as the secret env var `GOOGLE_APPLICATION_CREDENTIALS_JSON` — **never committed to git** |
-| **Health check** | [`GET /api/health`](https://cafe-qr-wdwv.onrender.com/api/health) → `{"ok":true}` |
+| **Health check** | [`GET /api/health`](https://cafe-qr-wdwv.onrender.com/api/health) → `{"ok":true}` · database probe: [`GET /api/health?db=1`](https://cafe-qr-wdwv.onrender.com/api/health?db=1) (adds a real Firestore round-trip + the reason if it fails) |
 
 > ⚠️ Render's free tier sleeps after ~15 min idle — the **first visit may take ~50 s** to wake. That's normal, not an error.
 
@@ -266,7 +266,8 @@ reports     /sales /items /categories /payments /gst /discounts /cancelled
 notifications  GET /  GET /count  PATCH /:id/read  POST /read-all
 settings    GET|PUT /  POST /logo  /branches…  /system/info|backup|restore|reset-demo
 dashboard   GET /api/dashboard
-health      GET /api/health              # → {"ok":true}
+health      GET /api/health              # → {"ok":true}  (liveness, no DB)
+            GET /api/health?db=1         # → + {"db":{"ok":true,ms}} or 503 with code+hint
 ```
 
 **Real-time (Socket.IO):** clients in room `staff` receive `notification`, `notification:count`, `order:update`, `orders:changed`, `table:update`, `table:request`. Customer pages `emit('subscribe:table', {token})` and receive `order:update` for their table only (secret-token scoped).
@@ -291,7 +292,29 @@ curl -s https://cafe-qr-wdwv.onrender.com/api/health
 curl -s -X POST localhost:3001/api/auth/login \
   -H 'Content-Type: application/json' \
   -d '{"email":"admin@aromacafe.com","password":"admin123"}'
+# is the app down, or the database/credentials?
+curl -s https://cafe-qr-wdwv.onrender.com/api/health?db=1
+cd server && PUBLIC_URL=https://cafe-qr-wdwv.onrender.com npm run doctor   # same, pretty-printed
 ```
+
+**Troubleshooting a failing request.** Errors caused by Firestore are no longer
+reported as a generic `Internal server error`: the API answers with the gRPC
+status plus a short hint, e.g.
+
+```json
+{
+  "error": "The database quota is exhausted right now. Please try again later.",
+  "code": "RESOURCE_EXHAUSTED",
+  "hint": "The Firestore free tier has a daily read/write allowance…"
+}
+```
+
+`RESOURCE_EXHAUSTED` (daily free write quota) is the usual reason a demo
+deployment starts answering 5xx; `UNAUTHENTICATED` / `PERMISSION_DENIED` mean
+the service-account key was revoked or lacks `Cloud Datastore User`; `NOT_FOUND`
+means `FIREBASE_PROJECT_ID` is wrong. Staff sign-in itself is now resilient: the
+`last_login` + audit write is best-effort, so an exhausted write quota can no
+longer lock everyone out of the dashboard.
 
 > An automated headless UI smoke test (playwright-core + chromium) can live in a sibling `uitest/` folder outside the repo: `node smoke.js <table-token>`.
 
