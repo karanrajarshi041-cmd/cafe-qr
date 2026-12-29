@@ -9,6 +9,7 @@
  */
 const crypto = require('crypto');
 const store = require('./store');
+const unique = require('./unique');
 const { hashPassword } = require('./auth');
 
 const FORCE = process.argv.includes('--force');
@@ -72,6 +73,8 @@ async function main() {
       role, branch_id: branch1.id, is_active: 1,
       avatar_color: color, created_at: now(), last_login: null,
     });
+    // Claimed so later API creates cannot add a second account on this email.
+    await unique.claim('user_email', email, user.id);
     await store.add('activity_logs', {
       user_id: user.id, action: 'seed', details: `Demo account created (${role})`,
       ip: '', created_at: now(),
@@ -96,6 +99,7 @@ async function main() {
     const cat = await store.add('categories', {
       name, slug, image: null, sort_order: i + 1, is_active: 1, created_at: now(),
     });
+    await unique.claim('category_slug', slug, cat.id);
     catIds[name] = cat.id;
   }
 
@@ -181,6 +185,8 @@ async function main() {
       branch_id: branch1.id, is_active: 1, status: 'available',
       token, created_at: now(),
     });
+    await unique.claim('table_number', table.table_number, table.id);
+    await unique.claim('table_token', token, table.id);
     tableIds.push(table.id);
     tableDocs.push(table);
   }
@@ -242,10 +248,11 @@ async function main() {
     ['FLAT50', 'flat', 50, 499, 200, '2027-12-31'],
     ['HUNGRY20', 'percent', 20, 799, 50, '2027-06-30'],
   ]) {
-    await store.add('coupons', {
+    const coupon = await store.add('coupons', {
       code, type, value, min_order: minOrder, max_uses: maxUses, used_count: 0,
       expires_at: expires, is_active: 1, created_at: now(),
     });
+    await unique.claim('coupon_code', code, coupon.id);
   }
 
   /* ----------------------- Demo customers, orders & bills ---------------------- */

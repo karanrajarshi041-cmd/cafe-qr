@@ -2,12 +2,42 @@
  * Authentication & Role-Based Access Control (JWT + bcrypt).
  * User accounts live in Firestore; password hashes never leave the server.
  */
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const store = require('./store');
 const cache = require('./cache');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'cafe-qr-dev-secret-change-me-in-production';
+/**
+ * JWT signing key.
+ *
+ * There used to be a hard-coded fallback secret committed to this repo: if
+ * JWT_SECRET was missing, tokens were signed with a value anybody could read,
+ * so anyone could mint a `super_admin` token and take over the cafe. A missing
+ * secret is now fatal in production and a random per-process value in
+ * development (the only downside is that staff log in again after a restart,
+ * which is far better than a forgeable token).
+ */
+function resolveJwtSecret() {
+  const fromEnv = String(process.env.JWT_SECRET || '').trim();
+  if (fromEnv) {
+    if (fromEnv.length < 16) {
+      console.warn('[auth] JWT_SECRET is shorter than 16 characters — use `openssl rand -hex 32`.');
+    }
+    return fromEnv;
+  }
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error(
+      'JWT_SECRET is not set. Refusing to start in production without a signing key — '
+      + 'set JWT_SECRET to a long random value (openssl rand -hex 32).',
+    );
+  }
+  console.warn('[auth] JWT_SECRET is not set — using a random per-process secret for this '
+    + 'development run. Staff sessions will not survive a restart.');
+  return crypto.randomBytes(48).toString('hex');
+}
+
+const JWT_SECRET = resolveJwtSecret();
 const JWT_EXPIRES = process.env.JWT_EXPIRES || '12h';
 
 const ROLES = ['super_admin', 'owner', 'manager', 'waiter', 'kitchen', 'cashier'];

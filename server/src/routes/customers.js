@@ -4,6 +4,7 @@
  */
 const express = require('express');
 const store = require('../store');
+const unique = require('../unique');
 const { requireAuth, requireRole, audit } = require('../auth');
 const { notify } = require('../util');
 
@@ -81,11 +82,21 @@ router.post('/', requireAuth, requireRole(...MANAGER, 'cashier'), ah(async (req,
     const clash = await store.findOneWhere('customers', 'phone', String(phone));
     if (clash) return res.status(409).json({ error: 'A customer with this phone already exists' });
   }
-  const customer = await store.add('customers', {
-    name: name || null, phone: phone || null, email: email || null,
-    loyalty_points: 0, total_orders: 0, total_spent: 0,
-    created_at: store.nowISO(), last_order_at: null,
-  });
+  const customerId = await store.reserveIds('customers', 1);
+  if (phone && !await unique.claim('customer_phone', String(phone), customerId)) {
+    return res.status(409).json({ error: 'A customer with this phone already exists' });
+  }
+  let customer;
+  try {
+    customer = await store.setWithId('customers', customerId, {
+      name: name || null, phone: phone || null, email: email || null,
+      loyalty_points: 0, total_orders: 0, total_spent: 0,
+      created_at: store.nowISO(), last_order_at: null,
+    });
+  } catch (e) {
+    if (phone) await unique.release('customer_phone', String(phone), customerId);
+    throw e;
+  }
   await audit(req, 'customer_create', name || phone);
   res.status(201).json(customer);
 }));
@@ -128,15 +139,26 @@ router.put('/:id', requireAuth, requireRole(...MANAGER, 'cashier'), ah(async (re
   if (!c) return res.status(404).json({ error: 'Customer not found' });
   const { name, phone, email } = req.body || {};
   const newPhone = phone !== undefined ? phone : c.phone;
-  if (newPhone) {
+  const phoneChanged = String(newPhone || '') !== String(c.phone || '');
+  if (newPhone && phoneChanged) {
     const clash = await store.findOneWhere('customers', 'phone', String(newPhone));
     if (clash && Number(clash.id) !== Number(c.id)) return res.status(409).json({ error: 'Phone already in use' });
+    if (!await unique.claim('customer_phone', String(newPhone), c.id)) {
+      return res.status(409).json({ error: 'Phone already in use' });
+    }
   }
-  const updated = await store.update('customers', c.id, {
-    name: name !== undefined ? name : c.name,
-    phone: newPhone,
-    email: email !== undefined ? email : c.email,
-  });
+  let updated;
+  try {
+    updated = await store.update('customers', c.id, {
+      name: name !== undefined ? name : c.name,
+      phone: newPhone,
+      email: email !== undefined ? email : c.email,
+    });
+  } catch (e) {
+    if (newPhone && phoneChanged) await unique.release('customer_phone', String(newPhone), c.id);
+    throw e;
+  }
+  if (phoneChanged && c.phone) await unique.release('customer_phone', String(c.phone), c.id);
   await audit(req, 'customer_update', c.phone || c.name);
   res.json(updated);
 }));
@@ -161,10 +183,12 @@ router.delete('/:id', requireAuth, requireRole(...MANAGER), ah(async (req, res) 
   const orders = await store.findWhere('orders', 'customer_id', Number(c.id));
   if (orders.length > 0) {
     await store.update('customers', c.id, { name: null, phone: null, email: null, loyalty_points: 0 }, { readBack: false });
+    if (c.phone) await unique.release('customer_phone', String(c.phone), c.id);
     await audit(req, 'customer_anonymize', `#${c.id}`);
     return res.json({ message: 'Customer anonymized (order history preserved)' });
   }
   await store.remove('customers', c.id);
+  if (c.phone) await unique.release('customer_phone', String(c.phone), c.id);
   await audit(req, 'customer_delete', `#${c.id}`);
   res.json({ message: 'Customer removed' });
 }));
@@ -197,15 +221,25 @@ couponsRouter.post('/', requireAuth, requireRole(...MANAGER), ah(async (req, res
   const codeNorm = String(code).trim().toUpperCase();
   const clash = await store.findOneWhere('coupons', 'code', codeNorm);
   if (clash) return res.status(409).json({ error: 'This coupon code already exists' });
-  const coupon = await store.add('coupons', {
-    code: codeNorm, type, value: v,
-    min_order: Number(min_order) || 0,
-    max_uses: Number(max_uses) || 100,
-    used_count: 0,
-    expires_at: expires_at || null,
-    is_active: is_active === false ? 0 : 1,
-    created_at: store.nowISO(),
-  });
+  const couponId = await store.reserveIds('coupons', 1);
+  if (!await unique.claim('coupon_code', codeNorm, couponId)) {
+    return res.status(409).json({ error: 'This coupon code already exists' });
+  }
+  let coupon;
+  try {
+    coupon = await store.setWithId('coupons', couponId, {
+      code: codeNorm, type, value: v,
+      min_order: Number(min_order) || 0,
+      max_uses: Number(max_uses) || 100,
+      used_count: 0,
+      expires_at: expires_at || null,
+      is_active: is_active === false ? 0 : 1,
+      created_at: store.nowISO(),
+    });
+  } catch (e) {
+    await unique.release('coupon_code', codeNorm, couponId);
+    throw e;
+  }
   await audit(req, 'coupon_create', code);
   res.status(201).json(coupon);
 }));
@@ -216,9 +250,11 @@ couponsRouter.put('/:id', requireAuth, requireRole(...MANAGER), ah(async (req, r
   if (!c) return res.status(404).json({ error: 'Coupon not found' });
   const { code, type, value, min_order, max_uses, expires_at, is_active } = req.body || {};
   const codeNorm = code !== undefined ? String(code).trim().toUpperCase() : c.code;
-  if (codeNorm !== c.code) {
+  const codeChanged = codeNorm !== c.code;
+  if (codeChanged) {
     const clash = await store.findOneWhere('coupons', 'code', codeNorm);
     if (clash && Number(clash.id) !== Number(c.id)) return res.status(409).json({ error: 'Coupon code already exists' });
+    if (!await unique.claim('coupon_code', codeNorm, c.id)) return res.status(409).json({ error: 'Coupon code already exists' });
   }
   const updated = await store.update('coupons', c.id, {
     code: codeNorm,
@@ -229,6 +265,7 @@ couponsRouter.put('/:id', requireAuth, requireRole(...MANAGER), ah(async (req, r
     expires_at: expires_at !== undefined ? expires_at : c.expires_at,
     is_active: is_active !== undefined ? (is_active ? 1 : 0) : c.is_active,
   });
+  if (codeChanged) await unique.release('coupon_code', c.code, c.id);
   await audit(req, 'coupon_update', c.code);
   res.json(updated);
 }));
@@ -238,6 +275,7 @@ couponsRouter.delete('/:id', requireAuth, requireRole(...MANAGER), ah(async (req
   const c = await store.getById('coupons', req.params.id);
   if (!c) return res.status(404).json({ error: 'Coupon not found' });
   await store.remove('coupons', c.id);
+  await unique.release('coupon_code', c.code, c.id);
   await audit(req, 'coupon_delete', c.code);
   res.json({ message: 'Coupon deleted' });
 }));

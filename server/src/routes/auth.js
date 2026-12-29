@@ -1,5 +1,6 @@
 const express = require('express');
 const store = require('../store');
+const unique = require('../unique');
 const { hashPassword, verifyPassword, signToken, publicUser, requireAuth, audit, invalidateUserCache } = require('../auth');
 
 const router = express.Router();
@@ -73,18 +74,39 @@ router.post('/register', ah(async (req, res) => {
   const { name, email, password } = req.body || {};
   if (!name || !email || !password) return res.status(400).json({ error: 'Name, email and password are required' });
   if (String(password).length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters' });
-  const user = await store.add('users', {
-    name: String(name).trim(),
-    email: String(email).trim().toLowerCase(),
-    phone: null,
-    password_hash: hashPassword(password),
-    role: 'super_admin',
-    branch_id: null,
-    is_active: 1,
-    avatar_color: '#7c4a21',
-    created_at: store.nowISO(),
-    last_login: null,
-  });
+
+  // On an empty database two people could hit /register at the same moment:
+  // both counted zero users and both became super_admin. The first-account
+  // claim makes that impossible — one request wins, the other is refused.
+  if (!await unique.claim('singleton', 'first_super_admin', null)) {
+    return res.status(403).json({ error: 'Registration is disabled. Ask an administrator to create your account.' });
+  }
+  const stillEmpty = await store.countCollection('users');
+  if (stillEmpty > 0) {
+    await unique.release('singleton', 'first_super_admin', null);
+    return res.status(403).json({ error: 'Registration is disabled. Ask an administrator to create your account.' });
+  }
+
+  let user;
+  try {
+    user = await store.add('users', {
+      name: String(name).trim(),
+      email: String(email).trim().toLowerCase(),
+      phone: null,
+      password_hash: hashPassword(password),
+      role: 'super_admin',
+      branch_id: null,
+      is_active: 1,
+      avatar_color: '#7c4a21',
+      created_at: store.nowISO(),
+      last_login: null,
+    });
+    await unique.claim('user_email', user.email, user.id);
+  } catch (e) {
+    // Do not lock first-account registration out because of a failed write.
+    await unique.release('singleton', 'first_super_admin', null);
+    throw e;
+  }
   res.status(201).json({ token: signToken(user), user: publicUser(user) });
 }));
 

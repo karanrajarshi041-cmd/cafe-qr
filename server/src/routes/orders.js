@@ -5,6 +5,7 @@ const express = require('express');
 const store = require('../store');
 const { requireAuth, requireRole, audit } = require('../auth');
 const { notify, broadcastOrder, getOrder, getSettings } = require('../util');
+const { recomputeBill } = require('../billingCalc');
 
 const router = express.Router();
 const ah = store.ah;
@@ -113,13 +114,39 @@ router.patch('/:id/status', requireAuth, ah(async (req, res) => {
     }
   }
 
+  // An order that has already been paid for must not be cancelled — the
+  // money is booked, so the cash has to be refunded on the bill instead.
+  const bills = await store.findArrayContains('bills', 'orderIds', Number(order.id));
+  const paidBill = bills.find((b) => b.status === 'paid');
+  if (paidBill && status === 'cancelled') {
+    return res.status(400).json({
+      error: `Order ${order.order_number} is on paid bill ${paidBill.bill_number}. Refund the bill instead of cancelling the order.`,
+    });
+  }
+
+  // Stock is deducted BEFORE the order is marked completed: if the deduction
+  // fails, the order keeps its current status and the request can simply be
+  // retried (the move to `completed` is a one-way door). deductInventory is
+  // idempotent per order, so a retry never deducts twice.
+  if (status === 'completed') await deductInventory(order.id, req.user.id, order);
+
   await store.update('orders', order.id, {
     status,
     cancelled_reason: status === 'cancelled' ? String(reason).slice(0, 300) : null,
     updated_at: store.nowISO(),
   }, { readBack: false });
 
-  if (status === 'completed') await deductInventory(order.id, req.user.id, order);
+  // A cancelled order leaves the bill's totals: without this the customer
+  // still paid for it. If that leaves nothing to pay (the party had already
+  // paid part of the bill), the bill is finalised so the table is freed.
+  if (status === 'cancelled') {
+    const { finalizeIfPaid } = require('./billing'); // late require: billing.js needs this module
+    for (const bill of bills) {
+      if (bill.status === 'void') continue;
+      const recomputed = await recomputeBill(bill.id);
+      if (finalizeIfPaid) await finalizeIfPaid(recomputed, req.user.id);
+    }
+  }
 
   const table = order.table_id ? await store.getById('tables', order.table_id) : null;
   const tname = table ? `Table ${table.table_number}` : order.type;
@@ -161,76 +188,113 @@ async function getRecipesCached() {
 
 /**
  * Deduct ingredient stock based on recipes when an order completes.
- * Logs a stock_movement per ingredient and raises low-stock notifications.
- * Writes are batched: one commit for all ingredient updates + movements
- * (was one update + one add per ingredient). `knownOrder` /
- * `knownRecipes` let callers that already fetched those docs skip the
- * re-reads (billing finalisation completes many orders at once).
+ *
+ * Three things used to go wrong here:
+ *  1. The order was marked `completed` first, and a failed deduction could
+ *     never be retried (moving to `completed` is one-way). Callers now deduct
+ *     BEFORE completing the order.
+ *  2. Nothing stopped a second deduction for the same order (a retry, a double
+ *     click, or billing finalisation after the waiter had already completed
+ *     it), so stock silently disappeared twice. The order carries an
+ *     `inventory_deducted_at` marker now, checked inside the transaction.
+ *  3. When stock was clamped at zero the ledger still logged the FULL recipe
+ *     amount, so stock_movements drifted away from the real quantity. Only the
+ *     quantity actually taken is logged.
+ *
+ * Stock updates, ledger rows and the marker are written in ONE transaction, so
+ * a failure leaves nothing half-applied.
+ *
+ * `knownOrder` / `knownRecipes` let callers that already fetched those docs
+ * skip the re-reads (billing finalisation completes many orders at once).
+ * Returns { deducted: boolean, entries: [...] } for the caller's notifications.
  */
 async function deductInventory(orderId, userId, knownOrder = null, knownRecipes = null) {
   const order = knownOrder || (await store.getById('orders', orderId));
-  if (!order) return;
+  if (!order) return { deducted: false, entries: [] };
   const items = Array.isArray(order.items) ? order.items : [];
   const recipes = knownRecipes || (await getRecipesCached());
 
-  const matched = [];
+  // Recipe lines that apply, aggregated per ingredient. Purely in memory — the
+  // authoritative quantities are re-read inside the transaction below.
+  const usage = new Map(); // ingredientId -> { used, dishName }
   for (const item of items) {
     if (!item.dish_id) continue;
     for (const r of recipes.filter((x) => Number(x.dish_id) === Number(item.dish_id))) {
       const used = Number(r.quantity) * Number(item.qty);
       if (!(used > 0)) continue;
-      matched.push({ r, item, used });
+      const key = Number(r.ingredient_id);
+      if (!Number.isFinite(key)) continue;
+      const cur = usage.get(key) || { used: 0, dishName: item.dish_name };
+      cur.used = Math.round((cur.used + used) * 1000) / 1000;
+      usage.set(key, cur);
     }
   }
-  if (!matched.length) return;
 
-  // Fetch each distinct ingredient once (one round trip via getMany).
-  const ingDocs = await store.getMany('ingredients', [...new Set(matched.map((m) => m.r.ingredient_id))]);
-  const ingById = new Map(ingDocs.map((i) => [Number(i.id), i]));
-
-  const pending = new Map(); // ingredientId -> { ing, qty, usedTotal, anyLowDish }
-  for (const { r, item, used } of matched) {
-    const ing = ingById.get(Number(r.ingredient_id));
-    if (!ing) continue;
-    if (!pending.has(Number(ing.id))) {
-      pending.set(Number(ing.id), { ing, qty: Number(ing.quantity), usedTotal: 0, anyLowDish: item.dish_name });
+  const now = store.nowISO();
+  const result = await store.db.runTransaction(async (tx) => {
+    const orderRef = store.ref('orders', orderId);
+    const orderSnap = await tx.get(orderRef);
+    if (!orderSnap.exists) return { deducted: false, entries: [], reason: 'missing-order' };
+    const fresh = orderSnap.data() || {};
+    if (fresh.inventory_deducted_at) return { deducted: false, entries: [], reason: 'already-deducted' };
+    if (!usage.size) {
+      // Nothing to move (no recipe for this order), but remember it so a retry
+      // does not go looking again.
+      tx.update(orderRef, { inventory_deducted_at: now });
+      return { deducted: false, entries: [], reason: 'no-recipes' };
     }
-    const p = pending.get(Number(ing.id));
-    p.qty = Math.max(0, Math.round((p.qty - used) * 1000) / 1000);
-    p.usedTotal = Math.round((p.usedTotal + used) * 1000) / 1000;
-  }
-  if (!pending.size) return;
 
-  const unreadLow = (await store.findWhere('notifications', 'is_read', 0))
-    .filter((n) => n.type === 'low_stock');
+    const ingredientIds = [...usage.keys()];
+    const counterRef = store.ref('counters', 'id_stock_movements');
+    const counterSnap = await tx.get(counterRef);
+    const ingSnaps = await Promise.all(ingredientIds.map((id) => tx.get(store.ref('ingredients', id))));
 
-  const entries = [...pending.values()];
-  const firstMovementId = await store.reserveIds('stock_movements', entries.length);
-  const writes = [];
-  entries.forEach((p, idx) => {
-    writes.push({ type: 'update', ref: store.ref('ingredients', p.ing.id), data: { quantity: p.qty, updated_at: store.nowISO() } });
-    const mid = firstMovementId + idx;
-    writes.push({
-      type: 'set', ref: store.ref('stock_movements', mid),
-      data: {
-        id: mid, ingredient_id: p.ing.id, change: -p.usedTotal, type: 'usage',
-        reference: `order:${orderId}`, note: `Used in ${p.anyLowDish}`,
-        user_id: userId || null, created_at: store.nowISO(),
-      },
-    });
-  });
-  await store.commitWrites(writes);
-
-  for (const p of entries) {
-    if (p.qty <= Number(p.ing.min_quantity)) {
-      const already = unreadLow.some((n) => store.parseObject(n.data)?.ingredient_id === p.ing.id);
-      if (!already) {
-        await notify('low_stock', `Low stock: ${p.ing.name}`,
-          `${p.ing.name} is at ${p.qty} ${p.ing.unit} (minimum ${p.ing.min_quantity} ${p.ing.unit})`,
-          { ingredient_id: p.ing.id });
+    let movementId = counterSnap.exists ? Number(counterSnap.data().value || 0) : 0;
+    const entries = [];
+    ingSnaps.forEach((snap, idx) => {
+      const ingredientId = ingredientIds[idx];
+      if (!snap || !snap.exists) return;
+      const ing = snap.data() || {};
+      const before = Number(ing.quantity) || 0;
+      const wanted = usage.get(ingredientId).used;
+      const after = Math.max(0, Math.round((before - wanted) * 1000) / 1000);
+      // Only what actually left the shelf is booked in the ledger.
+      const applied = Math.round((before - after) * 1000) / 1000;
+      tx.update(store.ref('ingredients', ingredientId), { quantity: after, updated_at: now });
+      if (applied > 0) {
+        movementId += 1;
+        tx.set(store.ref('stock_movements', movementId), {
+          id: movementId, ingredient_id: ingredientId, change: -applied, type: 'usage',
+          reference: `order:${orderId}`, note: `Used in ${usage.get(ingredientId).dishName}`,
+          user_id: userId || null, created_at: now,
+        });
       }
+      entries.push({
+        id: ingredientId, name: ing.name, unit: ing.unit,
+        quantity: after, min_quantity: ing.min_quantity,
+      });
+    });
+
+    if (movementId > (counterSnap.exists ? Number(counterSnap.data().value || 0) : 0)) {
+      tx.set(counterRef, { name: 'id_stock_movements', value: movementId });
+    }
+    tx.update(orderRef, { inventory_deducted_at: now });
+    return { deducted: entries.length > 0, entries };
+  });
+
+  if (result.deducted && result.entries.length) {
+    const unreadLow = (await store.findWhere('notifications', 'is_read', 0))
+      .filter((n) => n.type === 'low_stock');
+    for (const entry of result.entries) {
+      if (!(entry.quantity <= Number(entry.min_quantity))) continue;
+      const already = unreadLow.some((n) => Number(store.parseObject(n.data)?.ingredient_id) === Number(entry.id));
+      if (already) continue;
+      await notify('low_stock', `Low stock: ${entry.name}`,
+        `${entry.name} is at ${entry.quantity} ${entry.unit} (minimum ${entry.min_quantity} ${entry.unit})`,
+        { ingredient_id: entry.id });
     }
   }
+  return result;
 }
 
 /** GET /api/orders/stats/board — counts per status for the KDS header. */
