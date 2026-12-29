@@ -73,18 +73,32 @@ router.post('/register', ah(async (req, res) => {
   const { name, email, password } = req.body || {};
   if (!name || !email || !password) return res.status(400).json({ error: 'Name, email and password are required' });
   if (String(password).length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters' });
-  const user = await store.add('users', {
-    name: String(name).trim(),
-    email: String(email).trim().toLowerCase(),
-    phone: null,
-    password_hash: hashPassword(password),
-    role: 'super_admin',
-    branch_id: null,
-    is_active: 1,
-    avatar_color: '#7c4a21',
-    created_at: store.nowISO(),
-    last_login: null,
-  });
+  // Atomic first-admin claim: two simultaneous "first" registrations used
+  // to both pass the count check and create two super_admins.
+  let user;
+  try {
+    user = await store.insertUnique('users', {
+      name: String(name).trim(),
+      email: String(email).trim().toLowerCase(),
+      phone: null,
+      password_hash: hashPassword(password),
+      role: 'super_admin',
+      branch_id: null,
+      is_active: 1,
+      avatar_color: '#7c4a21',
+      created_at: store.nowISO(),
+      last_login: null,
+    }, [
+      { field: 'email', value: String(email).trim().toLowerCase() },
+      { field: '_system', value: 'first_admin' },
+    ]);
+  } catch (e) {
+    if (store.isDuplicateError(e)) {
+      if (e.field === '_system') return res.status(403).json({ error: 'Registration is disabled. Ask an administrator to create your account.' });
+      return res.status(409).json({ error: 'An account with this email already exists' });
+    }
+    throw e;
+  }
   res.status(201).json({ token: signToken(user), user: publicUser(user) });
 }));
 

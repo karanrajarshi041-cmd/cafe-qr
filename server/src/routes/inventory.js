@@ -39,22 +39,32 @@ router.post('/', requireAuth, requireRole(...MANAGER), ah(async (req, res) => {
   const { name, unit, quantity, min_quantity, cost_per_unit, supplier_id } = req.body || {};
   if (!name || !String(name).trim()) return res.status(400).json({ error: 'Ingredient name is required' });
   const qty = Number(quantity) || 0;
-  const ing = await store.add('ingredients', {
-    name: String(name).trim(),
-    unit: unit || 'kg',
-    quantity: qty,
-    min_quantity: Number(min_quantity) || 0,
-    cost_per_unit: Number(cost_per_unit) || 0,
-    supplier_id: supplier_id ? Number(supplier_id) : null,
-    updated_at: store.nowISO(),
+  // Ingredient + initial movement + both id counters commit atomically
+  // (was: two separate adds that could strand a movement-less ingredient).
+  let ing;
+  await store.db.runTransaction(async (tx) => {
+    const ingCounter = await tx.get(store.ref('counters', 'id_ingredients'));
+    const movSnap = qty > 0 ? await tx.get(store.ref('counters', 'id_stock_movements')) : null;
+    const id = (ingCounter.exists ? Number(ingCounter.data().value || 0) : 0) + 1;
+    ing = {
+      id, name: String(name).trim(), unit: unit || 'kg', quantity: qty,
+      min_quantity: Number(min_quantity) || 0,
+      cost_per_unit: Number(cost_per_unit) || 0,
+      supplier_id: supplier_id ? Number(supplier_id) : null,
+      updated_at: store.nowISO(),
+    };
+    tx.create(store.ref('ingredients', id), ing);
+    tx.set(store.ref('counters', 'id_ingredients'), { name: 'id_ingredients', value: id });
+    if (qty > 0) {
+      const mid = (movSnap.exists ? Number(movSnap.data().value || 0) : 0) + 1;
+      tx.create(store.ref('stock_movements', mid), {
+        id: mid, ingredient_id: id, change: qty, type: 'initial',
+        reference: null, note: 'Initial stock', user_id: null,
+        created_at: store.nowISO(),
+      });
+      tx.set(store.ref('counters', 'id_stock_movements'), { name: 'id_stock_movements', value: mid });
+    }
   });
-  if (qty > 0) {
-    await store.add('stock_movements', {
-      ingredient_id: ing.id, change: qty, type: 'initial',
-      reference: null, note: 'Initial stock', user_id: null,
-      created_at: store.nowISO(),
-    });
-  }
   await audit(req, 'ingredient_create', name);
   res.status(201).json(ing);
 }));
@@ -86,81 +96,120 @@ router.delete('/:id', requireAuth, requireRole(...MANAGER), ah(async (req, res) 
     store.findWhere('purchases', 'ingredient_id', Number(ing.id)),
     store.findWhere('stock_movements', 'ingredient_id', Number(ing.id)),
   ]);
-  await Promise.all([
-    ...recipes.map((r) => store.remove('recipes', r.id)),
-    ...purchases.map((p) => store.remove('purchases', p.id)),
-    ...movements.map((m) => store.remove('stock_movements', m.id)),
+  // One batched commit (450-write chunks) instead of N parallel deletes:
+  // a failure mid-way no longer leaves a half-cascaded ingredient behind.
+  await store.commitWrites([
+    ...recipes.map((r) => ({ type: 'delete', ref: store.ref('recipes', r.id) })),
+    ...purchases.map((p) => ({ type: 'delete', ref: store.ref('purchases', p.id) })),
+    ...movements.map((m) => ({ type: 'delete', ref: store.ref('stock_movements', m.id) })),
+    { type: 'delete', ref: store.ref('ingredients', ing.id) },
   ]);
-  await store.remove('ingredients', ing.id);
   await audit(req, 'ingredient_delete', ing.name);
   res.json({ message: `${ing.name} removed` });
 }));
 
-/** POST /api/inventory/:id/adjust — manual stock adjustment (with reason). */
+/**
+ * POST /api/inventory/:id/adjust — manual stock adjustment (with reason).
+ * Quantity update + movement log commit in ONE transaction: concurrent
+ * adjustments/purchases/deductions retry on the fresh quantity instead of
+ * overwriting each other's read-modify-write result.
+ */
 router.post('/:id/adjust', requireAuth, requireRole(...MANAGER, 'kitchen'), ah(async (req, res) => {
-  const ing = await store.getById('ingredients', req.params.id);
-  if (!ing) return res.status(404).json({ error: 'Ingredient not found' });
   const { change, reason, type } = req.body || {};
   const delta = Number(change);
   if (!Number.isFinite(delta) || delta === 0) return res.status(400).json({ error: 'Enter a non-zero quantity change' });
   if (!reason || !String(reason).trim()) return res.status(400).json({ error: 'A reason is required' });
-  const newQty = Math.max(0, Math.round((Number(ing.quantity) + delta) * 1000) / 1000);
-  const applied = Math.round((newQty - Number(ing.quantity)) * 1000) / 1000;
-  await store.update('ingredients', ing.id, { quantity: newQty, updated_at: store.nowISO() }, { readBack: false });
-  await store.add('stock_movements', {
-    ingredient_id: ing.id,
-    change: applied,
-    type: type === 'waste' ? 'waste' : 'adjustment',
-    reference: null,
-    note: String(reason).slice(0, 200),
-    user_id: req.user.id,
-    created_at: store.nowISO(),
-  });
-  await audit(req, 'stock_adjust', `${ing.name}: ${delta > 0 ? '+' : ''}${delta} (${reason})`);
-  if (newQty <= Number(ing.min_quantity)) {
-    await notify('low_stock', `Low stock: ${ing.name}`, `${newQty} ${ing.unit} remaining (min ${ing.min_quantity})`, { ingredient_id: ing.id });
+  const ingRef = store.ref('ingredients', req.params.id);
+  let updatedIng = null;
+  let newQty = null;
+  await store.db.runTransaction(async (tx) => {
+    const snap = await tx.get(ingRef);
+    if (!snap.exists) { const e = new Error('Ingredient not found'); e.httpStatus = 404; throw e; }
+    const ing = store.parseSnap(snap);
+    const movSnap = await tx.get(store.ref('counters', 'id_stock_movements'));
+    newQty = Math.max(0, Math.round((Number(ing.quantity) + delta) * 1000) / 1000);
+    const applied = Math.round((newQty - Number(ing.quantity)) * 1000) / 1000;
+    const mid = (movSnap.exists ? Number(movSnap.data().value || 0) : 0) + 1;
+    tx.update(ingRef, { quantity: newQty, updated_at: store.nowISO() });
+    tx.create(store.ref('stock_movements', mid), {
+      id: mid, ingredient_id: ing.id, change: applied,
+      type: type === 'waste' ? 'waste' : 'adjustment',
+      reference: null, note: String(reason).slice(0, 200),
+      user_id: req.user.id, created_at: store.nowISO(),
+    });
+    tx.set(store.ref('counters', 'id_stock_movements'), { name: 'id_stock_movements', value: mid });
+    updatedIng = { ...ing, quantity: newQty, updated_at: store.nowISO() };
+  }).catch((e) => { if (e.httpStatus) res.status(e.httpStatus).json({ error: e.message }); else throw e; });
+  if (!updatedIng) return; // 404 already sent
+  await audit(req, 'stock_adjust', `${updatedIng.name}: ${delta > 0 ? '+' : ''}${delta} (${reason})`);
+  if (newQty <= Number(updatedIng.min_quantity)) {
+    await notify('low_stock', `Low stock: ${updatedIng.name}`, `${newQty} ${updatedIng.unit} remaining (min ${updatedIng.min_quantity})`, { ingredient_id: updatedIng.id });
   }
-  res.json(await store.getById('ingredients', ing.id));
+  res.json(updatedIng);
 }));
 
-/** POST /api/inventory/purchases — record a purchase (increases stock). */
+/**
+ * POST /api/inventory/purchases — record a purchase (increases stock).
+ * Purchase record + stock increase + movement log commit atomically; a
+ * failure can no longer leave a purchase without its stock (or vice versa).
+ */
 router.post('/purchases', requireAuth, requireRole(...MANAGER), ah(async (req, res) => {
   const { ingredient_id, supplier_id, quantity, unit_cost, notes } = req.body || {};
-  const ing = await store.getById('ingredients', Number(ingredient_id));
-  if (!ing) return res.status(404).json({ error: 'Ingredient not found' });
   const qty = Number(quantity);
   const cost = Number(unit_cost);
   if (!Number.isFinite(qty) || qty <= 0) return res.status(400).json({ error: 'Quantity must be greater than 0' });
   if (!Number.isFinite(cost) || cost < 0) return res.status(400).json({ error: 'Enter a valid unit cost' });
   const total = money(qty * cost);
-  const purchase = await store.add('purchases', {
-    ingredient_id: ing.id,
-    supplier_id: supplier_id ? Number(supplier_id) : (ing.supplier_id || null),
-    quantity: qty, unit_cost: cost, total,
-    notes: notes || null, purchased_by: req.user.id,
-    purchased_at: store.nowISO(),
-  });
-  const newQty = Math.round((Number(ing.quantity) + qty) * 1000) / 1000;
-  await store.update('ingredients', ing.id, { quantity: newQty, updated_at: store.nowISO() }, { readBack: false });
-  await store.add('stock_movements', {
-    ingredient_id: ing.id, change: qty, type: 'purchase',
-    reference: `purchase:${purchase.id}`, note: notes || 'Purchase', user_id: req.user.id,
-    created_at: store.nowISO(),
-  });
-  await audit(req, 'purchase', `${ing.name} +${qty} ${ing.unit} (₹${total})`);
+  const ingRef = store.ref('ingredients', ingredient_id);
+  let purchase = null;
+  let ingName = null;
+  let ingUnit = null;
+  try {
+    await store.db.runTransaction(async (tx) => {
+      const snap = await tx.get(ingRef);
+      if (!snap.exists) { const e = new Error('Ingredient not found'); e.httpStatus = 404; throw e; }
+      const ing = store.parseSnap(snap);
+      ingName = ing.name; ingUnit = ing.unit;
+      const pSnap = await tx.get(store.ref('counters', 'id_purchases'));
+      const mSnap = await tx.get(store.ref('counters', 'id_stock_movements'));
+      const pid = (pSnap.exists ? Number(pSnap.data().value || 0) : 0) + 1;
+      const mid = (mSnap.exists ? Number(mSnap.data().value || 0) : 0) + 1;
+      purchase = {
+        id: pid, ingredient_id: ing.id,
+        supplier_id: supplier_id ? Number(supplier_id) : (ing.supplier_id || null),
+        quantity: qty, unit_cost: cost, total,
+        notes: notes || null, purchased_by: req.user.id,
+        purchased_at: store.nowISO(),
+      };
+      const newQty = Math.round((Number(ing.quantity) + qty) * 1000) / 1000;
+      tx.create(store.ref('purchases', pid), purchase);
+      tx.update(ingRef, { quantity: newQty, updated_at: store.nowISO() });
+      tx.create(store.ref('stock_movements', mid), {
+        id: mid, ingredient_id: ing.id, change: qty, type: 'purchase',
+        reference: `purchase:${pid}`, note: notes || 'Purchase', user_id: req.user.id,
+        created_at: store.nowISO(),
+      });
+      tx.set(store.ref('counters', 'id_purchases'), { name: 'id_purchases', value: pid });
+      tx.set(store.ref('counters', 'id_stock_movements'), { name: 'id_stock_movements', value: mid });
+    });
+  } catch (e) {
+    if (e.httpStatus) return res.status(e.httpStatus).json({ error: e.message });
+    throw e;
+  }
+  await audit(req, 'purchase', `${ingName} +${qty} ${ingUnit} (₹${total})`);
   res.status(201).json(purchase);
 }));
 
 /** GET /api/inventory/purchases */
 router.get('/purchases', requireAuth, ah(async (_req, res) => {
+  // Newest 200 purchases via a bounded query (was: download every purchase).
   const [purchases, ings, supMap, users] = await Promise.all([
-    store.list('purchases'), store.list('ingredients'), supplierMap(), store.list('users'),
+    store.queryRange('purchases', null, null, null, { orderByField: 'id', orderDirection: 'desc', limit: 200 }),
+    store.list('ingredients'), supplierMap(), store.list('users'),
   ]);
   const ingById = new Map(ings.map((i) => [Number(i.id), i]));
   const userById = new Map(users.map((u) => [Number(u.id), u]));
   const rows = purchases
-    .sort((a, b) => Number(b.id) - Number(a.id))
-    .slice(0, 200)
     .map((p) => {
       const ing = ingById.get(Number(p.ingredient_id));
       const sup = p.supplier_id != null ? supMap.get(Number(p.supplier_id)) : null;
@@ -181,7 +230,7 @@ router.get('/movements', requireAuth, ah(async (req, res) => {
   const { ingredient_id, type } = req.query;
   let rows = ingredient_id
     ? await store.findWhere('stock_movements', 'ingredient_id', Number(ingredient_id))
-    : await store.list('stock_movements');
+    : await store.queryRange('stock_movements', null, null, null, { orderByField: 'id', orderDirection: 'desc', limit: 300 });
   if (type) rows = rows.filter((m) => m.type === type);
   const [ings, users] = await Promise.all([store.list('ingredients'), store.list('users')]);
   const ingById = new Map(ings.map((i) => [Number(i.id), i]));

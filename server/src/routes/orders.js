@@ -27,6 +27,7 @@ const ROLE_FOR = {
   cancelled: ['manager', 'cashier'],
 };
 const STATUS_RANK = { new: 0, accepted: 1, preparing: 2, ready: 3, served: 4 };
+const nextDayStr = (d) => store.addDaysToDateStr(d, 1);
 
 /** GET /api/orders — board list with filters (status, table, type, date range, search). */
 router.get('/', requireAuth, ah(async (req, res) => {
@@ -40,8 +41,17 @@ router.get('/', requireAuth, ah(async (req, res) => {
     rows = await store.findWhereIn('orders', 'status', listStatuses);
   } else if (include_history !== '1') {
     rows = await store.findWhereIn('orders', 'status', ['new', 'accepted', 'preparing', 'ready', 'served']);
-  } else {
+  } else if (from || to) {
+    // Date-bounded history (queryRange widens the UTC-string window by a
+    // day; the datePart filters below then apply the exact cafe-local day).
+    rows = await store.queryRange('orders', 'created_at', from || null, to ? nextDayStr(to) : null);
+  } else if (q) {
+    // Free-text search across all history is an occasional admin action;
+    // it is the one remaining full scan (bounded by the lim slice below).
     rows = await store.list('orders');
+  } else {
+    // Unbounded history: newest 1000 orders instead of every order ever.
+    rows = await store.queryRange('orders', null, null, null, { orderByField: 'id', orderDirection: 'desc', limit: 1000 });
   }
   if (table) rows = rows.filter((o) => Number(o.table_id) === Number(table));
   if (type) rows = rows.filter((o) => o.type === type);
@@ -91,49 +101,99 @@ router.get('/:id', requireAuth, ah(async (req, res) => {
   res.json({ ...order, bill });
 }));
 
-/** PATCH /api/orders/:id/status — advance/reject with role checks. */
+function httpError(status, message) {
+  const e = new Error(message);
+  e.httpStatus = status;
+  return e;
+}
+
+function roleCan(role, status) {
+  if (role === 'super_admin' || role === 'owner') return true;
+  return (ROLE_FOR[status] || []).includes(role);
+}
+
+/**
+ * PATCH /api/orders/:id/status — advance/reject with role checks.
+ *
+ * The transition is validated and applied INSIDE a transaction that also
+ * performs the stock deduction when completing. Two concurrent "complete"
+ * clicks used to both pass the (read-then-write) transition check and both
+ * deduct stock; now the second transaction retries, re-reads the order as
+ * already-completed, and is rejected — deduction happens exactly once.
+ */
 router.patch('/:id/status', requireAuth, ah(async (req, res) => {
   const { status, reason } = req.body || {};
-  const order = await store.getById('orders', req.params.id);
-  if (!order) return res.status(404).json({ error: 'Order not found' });
-  if (!TRANSITIONS[order.status]) return res.status(400).json({ error: 'Invalid current state' });
+  const pre = await store.getById('orders', req.params.id);
+  if (!pre) return res.status(404).json({ error: 'Order not found' });
+  if (!TRANSITIONS[pre.status]) return res.status(400).json({ error: 'Invalid current state' });
   if (!Object.keys(TRANSITIONS).includes(status)) return res.status(400).json({ error: 'Invalid status' });
-  if (!TRANSITIONS[order.status].includes(status)) {
-    return res.status(400).json({ error: `Cannot move an order from "${order.status}" to "${status}"` });
+  if (!TRANSITIONS[pre.status].includes(status)) {
+    return res.status(400).json({ error: `Cannot move an order from "${pre.status}" to "${status}"` });
   }
   if (status === 'cancelled') {
     if (!reason || !String(reason).trim()) return res.status(400).json({ error: 'A cancellation reason is required' });
   }
-  const role = req.user.role;
-  if (role !== 'super_admin') {
-    const allowed = ROLE_FOR[status] || [];
-    const isOwner = role === 'owner';
-    if (!isOwner && !allowed.includes(role)) {
-      return res.status(403).json({ error: `Your role (${role}) cannot mark orders as ${status}` });
-    }
+  if (!roleCan(req.user.role, status)) {
+    return res.status(403).json({ error: `Your role (${req.user.role}) cannot mark orders as ${status}` });
   }
 
-  await store.update('orders', order.id, {
-    status,
-    cancelled_reason: status === 'cancelled' ? String(reason).slice(0, 300) : null,
-    updated_at: store.nowISO(),
-  }, { readBack: false });
+  const recipes = status === 'completed' ? await getRecipesCached() : null;
+  let lowList = [];
+  let fromStatus = pre.status;
+  try {
+    await store.db.runTransaction(async (tx) => {
+      lowList = [];
+      const orderRef = store.ref('orders', pre.id);
+      const snap = await tx.get(orderRef); // ---- read phase ----
+      if (!snap.exists) throw httpError(404, 'Order not found');
+      const order = store.parseSnap(snap);
+      fromStatus = order.status;
+      if (!TRANSITIONS[order.status] || !TRANSITIONS[order.status].includes(status)) {
+        throw httpError(400, `Cannot move an order from "${order.status}" to "${status}"`);
+      }
+      if (!roleCan(req.user.role, status)) {
+        throw httpError(403, `Your role (${req.user.role}) cannot mark orders as ${status}`);
+      }
+      const entries = [{ orderId: Number(order.id), items: Array.isArray(order.items) ? order.items : [] }];
+      const ingIds = status === 'completed' ? deductionIngredientIds(entries, recipes) : new Set();
+      const ingById = new Map();
+      for (const iid of ingIds) {
+        const s = await tx.get(store.ref('ingredients', iid));
+        if (s.exists) ingById.set(Number(iid), store.parseSnap(s));
+      }
+      const counterRef = store.ref('counters', 'id_stock_movements');
+      const counterSnap = ingIds.size ? await tx.get(counterRef) : null;
+      // ---- write phase ----
+      tx.update(orderRef, {
+        status,
+        cancelled_reason: status === 'cancelled' ? String(reason).slice(0, 300) : null,
+        updated_at: store.nowISO(),
+      });
+      if (status === 'completed' && ingIds.size) {
+        const plan = buildDeduction(entries, recipes, ingById);
+        writeDeduction(tx, plan, counterSnap, req.user.id);
+        lowList = plan.lowStock;
+      }
+    });
+  } catch (e) {
+    if (e.httpStatus) return res.status(e.httpStatus).json({ error: e.message });
+    throw e;
+  }
+  if (lowList.length) await notifyLowStock(lowList);
 
-  if (status === 'completed') await deductInventory(order.id, req.user.id, order);
-
-  const table = order.table_id ? await store.getById('tables', order.table_id) : null;
-  const tname = table ? `Table ${table.table_number}` : order.type;
+  const table = pre.table_id ? await store.getById('tables', pre.table_id) : null;
+  const tname = table ? `Table ${table.table_number}` : pre.type;
 
   if (status === 'cancelled') {
-    await notify('order_cancelled', `Order ${order.order_number} cancelled`, `${tname} · Reason: ${reason}`, { order_id: order.id });
+    await notify('order_cancelled', `Order ${pre.order_number} cancelled`, `${tname} · Reason: ${reason}`, { order_id: pre.id });
   } else if (status === 'ready') {
-    await notify('order_ready', `Order ${order.order_number} is ready`, `${tname} · please serve`, { order_id: order.id });
+    await notify('order_ready', `Order ${pre.order_number} is ready`, `${tname} · please serve`, { order_id: pre.id });
   } else if (status === 'completed') {
-    await notify('order_completed', `Order ${order.order_number} completed`, tname, { order_id: order.id });
+    await notify('order_completed', `Order ${pre.order_number} completed`, tname, { order_id: pre.id });
   }
-  await audit(req, 'order_status', `${order.order_number}: ${order.status} → ${status}`);
-  await broadcastOrder({ id: order.id });
-  res.json(await getOrder(order.id));
+  await audit(req, 'order_status', `${pre.order_number}: ${fromStatus} → ${status}`);
+  await broadcastOrder({ id: pre.id });
+  res.json(await getOrder(pre.id));
 }));
 
 /** POST /api/orders/:id/assign — assign a waiter. */
@@ -160,77 +220,132 @@ async function getRecipesCached() {
 }
 
 /**
- * Deduct ingredient stock based on recipes when an order completes.
- * Logs a stock_movement per ingredient and raises low-stock notifications.
- * Writes are batched: one commit for all ingredient updates + movements
- * (was one update + one add per ingredient). `knownOrder` /
- * `knownRecipes` let callers that already fetched those docs skip the
- * re-reads (billing finalisation completes many orders at once).
+ * Stock deduction planning (pure — no reads/writes).
+ *
+ * Given the orders being completed, the recipe list, and the CURRENT
+ * ingredient documents, computes the new (floored-at-zero) quantity per
+ * ingredient plus one movement draft per ingredient per order. Callers run
+ * this inside a transaction after reading the ingredient docs in that same
+ * transaction, so concurrent deductions serialise instead of losing
+ * updates (the old getMany → batch-update flow read quantities outside any
+ * transaction and overwrote each other).
  */
-async function deductInventory(orderId, userId, knownOrder = null, knownRecipes = null) {
-  const order = knownOrder || (await store.getById('orders', orderId));
-  if (!order) return;
-  const items = Array.isArray(order.items) ? order.items : [];
-  const recipes = knownRecipes || (await getRecipesCached());
-
-  const matched = [];
-  for (const item of items) {
-    if (!item.dish_id) continue;
-    for (const r of recipes.filter((x) => Number(x.dish_id) === Number(item.dish_id))) {
-      const used = Number(r.quantity) * Number(item.qty);
-      if (!(used > 0)) continue;
-      matched.push({ r, item, used });
+function buildDeduction(orderEntries, recipes, ingredientsById) {
+  const quantities = new Map(); // ingredientId -> { ing, qty, usedTotal }
+  const movements = []; // { order_id, ingredient_id, change, dish_name }
+  for (const { orderId, items } of orderEntries) {
+    const perOrder = new Map(); // ingredientId -> { usedTotal, dish_name }
+    for (const item of items || []) {
+      if (!item.dish_id) continue;
+      for (const r of recipes.filter((x) => Number(x.dish_id) === Number(item.dish_id))) {
+        const used = Number(r.quantity) * Number(item.qty);
+        if (!(used > 0)) continue;
+        const iid = Number(r.ingredient_id);
+        if (!perOrder.has(iid)) perOrder.set(iid, { usedTotal: 0, dish_name: item.dish_name });
+        perOrder.get(iid).usedTotal = Math.round((perOrder.get(iid).usedTotal + used) * 1000) / 1000;
+      }
+    }
+    for (const [iid, agg] of perOrder) {
+      const ing = ingredientsById.get(iid);
+      if (!ing) continue;
+      if (!quantities.has(iid)) quantities.set(iid, { ing, qty: Number(ing.quantity), usedTotal: 0 });
+      const p = quantities.get(iid);
+      p.qty = Math.max(0, Math.round((p.qty - agg.usedTotal) * 1000) / 1000);
+      p.usedTotal = Math.round((p.usedTotal + agg.usedTotal) * 1000) / 1000;
+      movements.push({ order_id: orderId, ingredient_id: ing.id, change: -agg.usedTotal, dish_name: agg.dish_name });
     }
   }
-  if (!matched.length) return;
+  const lowStock = [...quantities.values()]
+    .filter((p) => p.qty <= Number(p.ing.min_quantity))
+    .map((p) => ({ ingredient: p.ing, quantity: p.qty }));
+  return { quantities, movements, lowStock };
+}
 
-  // Fetch each distinct ingredient once (one round trip via getMany).
-  const ingDocs = await store.getMany('ingredients', [...new Set(matched.map((m) => m.r.ingredient_id))]);
-  const ingById = new Map(ingDocs.map((i) => [Number(i.id), i]));
-
-  const pending = new Map(); // ingredientId -> { ing, qty, usedTotal, anyLowDish }
-  for (const { r, item, used } of matched) {
-    const ing = ingById.get(Number(r.ingredient_id));
-    if (!ing) continue;
-    if (!pending.has(Number(ing.id))) {
-      pending.set(Number(ing.id), { ing, qty: Number(ing.quantity), usedTotal: 0, anyLowDish: item.dish_name });
-    }
-    const p = pending.get(Number(ing.id));
-    p.qty = Math.max(0, Math.round((p.qty - used) * 1000) / 1000);
-    p.usedTotal = Math.round((p.usedTotal + used) * 1000) / 1000;
-  }
-  if (!pending.size) return;
-
-  const unreadLow = (await store.findWhere('notifications', 'is_read', 0))
-    .filter((n) => n.type === 'low_stock');
-
-  const entries = [...pending.values()];
-  const firstMovementId = await store.reserveIds('stock_movements', entries.length);
-  const writes = [];
-  entries.forEach((p, idx) => {
-    writes.push({ type: 'update', ref: store.ref('ingredients', p.ing.id), data: { quantity: p.qty, updated_at: store.nowISO() } });
-    const mid = firstMovementId + idx;
-    writes.push({
-      type: 'set', ref: store.ref('stock_movements', mid),
-      data: {
-        id: mid, ingredient_id: p.ing.id, change: -p.usedTotal, type: 'usage',
-        reference: `order:${orderId}`, note: `Used in ${p.anyLowDish}`,
-        user_id: userId || null, created_at: store.nowISO(),
-      },
-    });
-  });
-  await store.commitWrites(writes);
-
-  for (const p of entries) {
-    if (p.qty <= Number(p.ing.min_quantity)) {
-      const already = unreadLow.some((n) => store.parseObject(n.data)?.ingredient_id === p.ing.id);
-      if (!already) {
-        await notify('low_stock', `Low stock: ${p.ing.name}`,
-          `${p.ing.name} is at ${p.qty} ${p.ing.unit} (minimum ${p.ing.min_quantity} ${p.ing.unit})`,
-          { ingredient_id: p.ing.id });
+/** Distinct ingredient ids a deduction for these orders would touch. */
+function deductionIngredientIds(orderEntries, recipes) {
+  const ids = new Set();
+  for (const { items } of orderEntries) {
+    for (const item of items || []) {
+      if (!item.dish_id) continue;
+      for (const r of recipes.filter((x) => Number(x.dish_id) === Number(item.dish_id))) {
+        if (Number(r.quantity) * Number(item.qty) > 0) ids.add(Number(r.ingredient_id));
       }
     }
   }
+  return ids;
+}
+
+/**
+ * Write a deduction plan inside transaction `tx`. `counterSnap` is the
+ * stock_movements counter document read earlier in the same transaction;
+ * movement ids are allocated from it and the counter is advanced here.
+ */
+function writeDeduction(tx, plan, counterSnap, userId) {
+  const counterRef = store.ref('counters', 'id_stock_movements');
+  const current = counterSnap && counterSnap.exists ? Number(counterSnap.data().value || 0) : 0;
+  const firstId = current + 1;
+  const now = store.nowISO();
+  for (const [iid, p] of plan.quantities) {
+    tx.update(store.ref('ingredients', iid), { quantity: p.qty, updated_at: now });
+  }
+  plan.movements.forEach((m, idx) => {
+    const mid = firstId + idx;
+    tx.create(store.ref('stock_movements', mid), {
+      id: mid, ingredient_id: m.ingredient_id, change: m.change, type: 'usage',
+      reference: `order:${m.order_id}`, note: `Used in ${m.dish_name}`,
+      user_id: userId || null, created_at: now,
+    });
+  });
+  if (plan.movements.length) {
+    tx.set(counterRef, { name: 'id_stock_movements', value: current + plan.movements.length });
+  }
+}
+
+/** Low-stock notifications for a committed deduction (post-transaction). */
+async function notifyLowStock(lowList) {
+  if (!lowList.length) return;
+  const unreadLow = (await store.findWhere('notifications', 'is_read', 0))
+    .filter((n) => n.type === 'low_stock');
+  for (const { ingredient: ing, quantity: qty } of lowList) {
+    const already = unreadLow.some((n) => store.parseObject(n.data)?.ingredient_id === ing.id);
+    if (!already) {
+      await notify('low_stock', `Low stock: ${ing.name}`,
+        `${ing.name} is at ${qty} ${ing.unit} (minimum ${ing.min_quantity} ${ing.unit})`,
+        { ingredient_id: ing.id });
+    }
+  }
+}
+
+/**
+ * Deduct ingredient stock based on recipes when an order completes —
+ * standalone transactional version (used outside a larger transaction).
+ * The whole deduction (ingredient reads, quantity updates, movement logs,
+ * movement-id counter) commits atomically; concurrent deductions retry on
+ * the fresh quantities instead of overwriting each other.
+ */
+async function deductInventory(orderId, userId, knownOrder = null, knownRecipes = null) {
+  const recipes = knownRecipes || (await getRecipesCached());
+  let lowList = [];
+  await store.db.runTransaction(async (tx) => {
+    lowList = [];
+    const orderSnap = await tx.get(store.ref('orders', orderId));
+    if (!orderSnap.exists) return;
+    const order = store.parseSnap(orderSnap);
+    const entries = [{ orderId: Number(order.id), items: Array.isArray(order.items) ? order.items : [] }];
+    const ingIds = deductionIngredientIds(entries, recipes);
+    if (!ingIds.size) return;
+    const ingById = new Map();
+    for (const iid of ingIds) {
+      const s = await tx.get(store.ref('ingredients', iid));
+      if (s.exists) ingById.set(Number(iid), store.parseSnap(s));
+    }
+    const counterSnap = await tx.get(store.ref('counters', 'id_stock_movements'));
+    const plan = buildDeduction(entries, recipes, ingById);
+    if (!plan.movements.length) return;
+    writeDeduction(tx, plan, counterSnap, userId);
+    lowList = plan.lowStock;
+  });
+  await notifyLowStock(lowList);
 }
 
 /** GET /api/orders/stats/board — counts per status for the KDS header. */
@@ -246,3 +361,9 @@ router.get('/stats/board', requireAuth, ah(async (_req, res) => {
 module.exports = router;
 module.exports.deductInventory = deductInventory;
 module.exports.invalidateRecipeCache = invalidateRecipeCache;
+// Shared with billing (single transaction for pay + finalize) and menu.
+module.exports.buildDeduction = buildDeduction;
+module.exports.deductionIngredientIds = deductionIngredientIds;
+module.exports.writeDeduction = writeDeduction;
+module.exports.notifyLowStock = notifyLowStock;
+module.exports.getRecipesCached = getRecipesCached;

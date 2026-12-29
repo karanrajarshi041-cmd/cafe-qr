@@ -12,6 +12,7 @@ const store = require('../store');
 const { requireAuth, requireRole, audit, invalidateUserCache } = require('../auth');
 const { getSettings, invalidateSettings, notify, getIO } = require('../util');
 const { invalidateMenuCache } = require('./public');
+const { invalidateRecipeCache } = require('./orders');
 const { resetDemoData } = require('../demoData');
 
 const router = express.Router();
@@ -53,6 +54,11 @@ router.put('/', requireAuth, requireRole(...OWNER), ah(async (req, res) => {
       if (!Number.isFinite(n) || n < 0) return res.status(400).json({ error: `${key} must be a non-negative number` });
       patch[key] = n;
     }
+  }
+  if (body.timezone !== undefined) {
+    const tz = String(body.timezone).slice(0, 50);
+    if (!store.isValidTimezone(tz)) return res.status(400).json({ error: 'timezone must be a valid IANA timezone (e.g. Asia/Kolkata)' });
+    patch.timezone = tz;
   }
   if (body.logo !== undefined) patch.logo = body.logo;
   if (!Object.keys(patch).length) return res.status(400).json({ error: 'No changes provided' });
@@ -142,7 +148,7 @@ const BACKUP_COLLECTIONS = [
   'settings', 'branches', 'users', 'activity_logs', 'attendance', 'categories', 'dishes',
   'recipes', 'tables', 'reservations', 'table_sessions', 'customers', 'orders', 'bills',
   'payments', 'refunds', 'coupons', 'feedback', 'suppliers', 'ingredients', 'purchases',
-  'stock_movements', 'notifications', 'counters',
+  'stock_movements', 'notifications', 'counters', 'unique_keys',
 ];
 
 /** GET /api/system/info — app metadata for the admin footer/about. */
@@ -209,6 +215,11 @@ router.post('/system/restore', requireAuth, requireRole('super_admin'), (req, re
       if (!cols || typeof cols !== 'object' || !Array.isArray(cols.orders) || !Array.isArray(cols.users)) {
         return res.status(400).json({ error: 'Not a valid Cafe QR backup (missing collections)' });
       }
+      // Always clear uniqueness claims first: restoring into a database
+      // whose claims point at different documents must not block creates
+      // (backups predating claims simply restore no claims; the legacy
+      // pre-checks in insertUnique still protect existing values).
+      await store.deleteAll('unique_keys');
       for (const name of BACKUP_COLLECTIONS) {
         if (!Array.isArray(cols[name])) continue;
         await store.deleteAll(name);
@@ -230,6 +241,7 @@ router.post('/system/restore', requireAuth, requireRole('super_admin'), (req, re
       invalidateSettings();
       invalidateUserCache();
       invalidateMenuCache();
+      invalidateRecipeCache();
       await audit(req, 'database_restore', 'Backup restored');
       await notify('system', 'Database restored', 'A backup was restored by ' + req.user.name, null);
       res.json({ message: 'Database restored successfully', settings: await getSettings() });

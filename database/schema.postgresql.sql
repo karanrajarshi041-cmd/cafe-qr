@@ -3,10 +3,10 @@
 --  PostgreSQL schema (production reference)
 -- ============================================================================
 --  NOTE ON THE APP DATA LAYER:
---  The shipped application uses SQLite (better-sqlite3) for zero-config local
---  runs. To run on PostgreSQL you must (1) apply this schema, (2) install `pg`,
---  and (3) adapt server/src/db.js to a pg pool (all SQL in routes is standard
---  apart from SQLite-only functions such as datetime('now'), date(), json…).
+--  The shipped application runs on Cloud Firestore (server/src/store.js);
+--  this file and schema.sqlite.sql are legacy reference schemas from the
+--  pre-Firestore era, kept for the one-off SQLite->Firestore import
+--  (server/src/importSqlite.js). They do not describe any live deployment.
 --  Timestamps below use TIMESTAMPTZ (UTC) — the API always returns UTC and the
 --  frontend renders them in the browser's local timezone.
 -- ============================================================================

@@ -26,7 +26,7 @@ function nextDay(dateStr) {
 router.get('/', requireAuth, ah(async (_req, res) => {
   const today = store.todayISO();
   const tomorrow = nextDay(today);
-  const since30 = new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString().slice(0, 10);
+  const since30 = store.addDaysToDateStr(today, -30);
   const [orders, tables, dishes, bills, payments, ingredients, notifications, attendance, feedback, openCount, partialCount, latestOrders] = await Promise.all([
     store.queryRange('orders', 'created_at', since30),
     store.list('tables'),
@@ -83,13 +83,12 @@ router.get('/', requireAuth, ah(async (_req, res) => {
 
   const chart = [];
   for (let i = 13; i >= 0; i--) {
-    const d = new Date();
-    d.setDate(d.getDate() - i);
-    const key = d.toISOString().slice(0, 10);
+    // Cafe-local calendar days (key must match datePart's timezone).
+    const key = store.addDaysToDateStr(today, -i);
     const dayOrders = orders.filter((o) => store.datePart(o.created_at) === key);
     chart.push({
       day: key,
-      label: d.toLocaleDateString('en-IN', { weekday: 'short' }),
+      label: new Date(`${key}T12:00:00Z`).toLocaleDateString('en-IN', { weekday: 'short', timeZone: 'UTC' }),
       revenue: money(dayOrders.filter((o) => o.status !== 'cancelled').reduce((s, o) => s + Number(o.total), 0)),
       orders: dayOrders.length,
     });
