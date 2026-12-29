@@ -26,6 +26,9 @@ const COLLECTIONS = [
   'dishes', 'recipes', 'tables', 'reservations', 'table_sessions', 'customers',
   'orders', 'bills', 'payments', 'refunds', 'coupons', 'feedback', 'suppliers',
   'ingredients', 'purchases', 'stock_movements', 'notifications', 'counters',
+  // One document per unique value (email, phone, coupon code, table number,
+  // open session per table, order→bill). See unique.js.
+  'unique_keys',
 ];
 
 /* ------------------------------ primitives ------------------------------ */

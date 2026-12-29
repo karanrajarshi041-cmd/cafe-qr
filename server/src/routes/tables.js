@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const QRCode = require('qrcode');
 const PDFDocument = require('pdfkit');
 const store = require('../store');
+const unique = require('../unique');
 const { requireAuth, requireRole, audit } = require('../auth');
 const { notify, getSettings, closeSession, refreshTableStatus, findOpenSession } = require('../util');
 
@@ -14,6 +15,30 @@ const router = express.Router();
 const ah = store.ah;
 const MANAGER = ['owner', 'manager'];
 const newToken = () => crypto.randomBytes(16).toString('base64url');
+
+/**
+ * A table's QR token IS the credential the public API trusts (it identifies
+ * the table for ordering and billing). Only the roles that manage tables and
+ * print QR codes may see it — a kitchen screen has no business holding it.
+ */
+const TOKEN_ROLES = ['owner', 'manager', 'super_admin'];
+const canSeeToken = (user) => TOKEN_ROLES.includes(user && user.role);
+
+/** Strip the secret token for roles that must not receive it. */
+function redactToken(row, user) {
+  if (!row || canSeeToken(user)) return row;
+  const { token, ...safe } = row;
+  return safe;
+}
+
+/** Reserve a fresh, unclaimed table token (claimed by the table's own id). */
+async function reserveToken(tableId) {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const token = newToken();
+    if (await unique.claim('table_token', token, tableId)) return token;
+  }
+  throw new Error('Could not generate a unique table token');
+}
 const baseUrl = (req) => process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`;
 const menuUrl = (req, token) => `${baseUrl(req)}/#/t/${token}`;
 
@@ -51,11 +76,11 @@ async function tableFull(t) {
 }
 
 /** GET /api/tables — all tables with live occupancy. */
-router.get('/', requireAuth, ah(async (_req, res) => {
+router.get('/', requireAuth, ah(async (req, res) => {
   const rows = await store.list('tables');
   rows.sort(tableSort);
   const out = [];
-  for (const t of rows) out.push(await tableFull(t));
+  for (const t of rows) out.push(redactToken(await tableFull(t), req.user));
   res.json(out);
 }));
 
@@ -99,12 +124,14 @@ router.post('/free-all', requireAuth, requireRole(...MANAGER, 'cashier'), ah(asy
 
   const now = store.nowISO();
   const writes = [];
+  const closedPairs = []; // { tableId, sessionId } — their session claims must go too
   let closedSessions = 0;
   let freedTables = 0;
   for (const t of tables) {
     const open = openByTable.get(Number(t.id)) || [];
     for (const session of open) {
       writes.push({ type: 'update', ref: store.ref('table_sessions', session.id), data: { status: 'closed', closed_at: now } });
+      closedPairs.push({ tableId: Number(t.id), sessionId: session.id });
       closedSessions += 1;
     }
     if (t.status !== 'available') {
@@ -113,6 +140,9 @@ router.post('/free-all', requireAuth, requireRole(...MANAGER, 'cashier'), ah(asy
     if (open.length || t.status !== 'available') freedTables += 1;
   }
   await store.commitWrites(writes);
+  // A closed session must give its table back, otherwise the next guest could
+  // never open a session on it.
+  for (const pair of closedPairs) await unique.release('table_session', pair.tableId, pair.sessionId);
   await audit(req, 'tables_free_all', `${freedTables} table(s) freed, ${closedSessions} session(s) closed${force ? ' (force)' : ''}`);
   await notify('table_reset', 'All tables are now available', `${freedTables} table(s) freed · ${closedSessions} session(s) closed`, { tables: freedTables, sessions: closedSessions });
   res.json({
@@ -132,18 +162,35 @@ router.post('/', requireAuth, requireRole(...MANAGER), ah(async (req, res) => {
   if (num.length > 20) return res.status(400).json({ error: 'Table number must be 20 characters or fewer' });
   const clash = await store.findOneWhere('tables', 'table_number', num);
   if (clash) return res.status(409).json({ error: `Table "${num}" already exists` });
-  const table = await store.add('tables', {
-    table_number: num,
-    seats: Math.max(1, Number(seats) || 4),
-    area: area || 'Indoor',
-    branch_id: branch_id ? Number(branch_id) : null,
-    is_active: is_active === false ? 0 : 1,
-    status: 'available',
-    token: newToken(),
-    created_at: store.nowISO(),
-  });
+
+  // Claim the number atomically: two managers creating "T1" at the same moment
+  // used to produce two T1 tables.
+  const tableId = await store.reserveIds('tables', 1);
+  if (!await unique.claim('table_number', num, tableId)) {
+    return res.status(409).json({ error: `Table "${num}" already exists` });
+  }
+  let table;
+  let token = null;
+  try {
+    token = await reserveToken(tableId);
+    table = await store.setWithId('tables', tableId, {
+      table_number: num,
+      seats: Math.max(1, Number(seats) || 4),
+      area: area || 'Indoor',
+      branch_id: branch_id ? Number(branch_id) : null,
+      is_active: is_active === false ? 0 : 1,
+      status: 'available',
+      token,
+      created_at: store.nowISO(),
+    });
+  } catch (e) {
+    // Do not leave a half-created table holding a number or token.
+    await unique.release('table_number', num, tableId);
+    if (token) await unique.release('table_token', token, tableId);
+    throw e;
+  }
   await audit(req, 'table_create', num);
-  res.status(201).json(await tableFull(table));
+  res.status(201).json(redactToken(await tableFull(table), req.user));
 }));
 
 /** PUT /api/tables/:id */
@@ -154,6 +201,10 @@ router.put('/:id', requireAuth, requireRole(...MANAGER), ah(async (req, res) => 
   const num = table_number !== undefined ? String(table_number).trim() : t.table_number;
   const clash = await store.findOneWhere('tables', 'table_number', num);
   if (clash && Number(clash.id) !== Number(t.id)) return res.status(409).json({ error: 'Table number already exists' });
+  const renamed = String(num) !== String(t.table_number);
+  if (renamed && !await unique.claim('table_number', num, t.id)) {
+    return res.status(409).json({ error: 'Table number already exists' });
+  }
   await store.update('tables', t.id, {
     table_number: num,
     seats: seats !== undefined ? Math.max(1, Number(seats) || 1) : t.seats,
@@ -161,8 +212,9 @@ router.put('/:id', requireAuth, requireRole(...MANAGER), ah(async (req, res) => 
     is_active: is_active !== undefined ? (is_active ? 1 : 0) : t.is_active,
     branch_id: branch_id !== undefined ? (branch_id ? Number(branch_id) : null) : t.branch_id,
   }, { readBack: false });
+  if (renamed) await unique.release('table_number', t.table_number, t.id);
   await audit(req, 'table_update', table_number || t.table_number);
-  res.json(await tableFull(await store.getById('tables', t.id)));
+  res.json(redactToken(await tableFull(await store.getById('tables', t.id)), req.user));
 }));
 
 /** DELETE /api/tables/:id — deactivates if it has order history, otherwise removes it. */
@@ -178,6 +230,9 @@ router.delete('/:id', requireAuth, requireRole(...MANAGER), ah(async (req, res) 
     return res.json({ message: `Table ${t.table_number} deactivated (order history preserved)` });
   }
   await store.remove('tables', t.id);
+  await unique.release('table_number', t.table_number, t.id);
+  if (t.token) await unique.release('table_token', t.token, t.id);
+  await unique.forceRelease('table_session', t.id);
   await audit(req, 'table_delete', t.table_number);
   res.json({ message: `Table ${t.table_number} deleted` });
 }));
@@ -186,13 +241,15 @@ router.delete('/:id', requireAuth, requireRole(...MANAGER), ah(async (req, res) 
 router.post('/:id/regenerate', requireAuth, requireRole(...MANAGER), ah(async (req, res) => {
   const t = await store.getById('tables', req.params.id);
   if (!t) return res.status(404).json({ error: 'Table not found' });
-  const updated = await store.update('tables', t.id, { token: newToken() });
+  const token = await reserveToken(t.id);
+  const updated = await store.update('tables', t.id, { token });
+  if (t.token && t.token !== token) await unique.release('table_token', t.token, t.id);
   await audit(req, 'table_qr_regenerate', t.table_number);
   res.json({ message: 'New QR code generated — the old QR code no longer works', table: await tableFull(updated), url: menuUrl(req, updated.token) });
 }));
 
 /** GET /api/tables/qr-sheet.pdf — printable sheet with QR codes of ALL active tables. */
-router.get('/qr-sheet.pdf', requireAuth, ah(async (req, res) => {
+router.get('/qr-sheet.pdf', requireAuth, requireRole(...MANAGER), ah(async (req, res) => {
   const settings = await getSettings();
   const tables = (await store.list('tables'))
     .filter((t) => t.is_active)
@@ -235,7 +292,7 @@ router.get('/qr-sheet.pdf', requireAuth, ah(async (req, res) => {
 }));
 
 /** GET /api/tables/:id/qr.png — QR code image for the customer menu. */
-router.get('/:id/qr.png', requireAuth, ah(async (req, res) => {
+router.get('/:id/qr.png', requireAuth, requireRole(...MANAGER), ah(async (req, res) => {
   const t = await store.getById('tables', req.params.id);
   if (!t) return res.status(404).json({ error: 'Table not found' });
   const settings = await getSettings();
@@ -252,7 +309,7 @@ router.get('/:id/qr.png', requireAuth, ah(async (req, res) => {
 }));
 
 /** GET /api/tables/:id/qr.pdf — printable branded QR poster for one table. */
-router.get('/:id/qr.pdf', requireAuth, ah(async (req, res) => {
+router.get('/:id/qr.pdf', requireAuth, requireRole(...MANAGER), ah(async (req, res) => {
   const t = await store.getById('tables', req.params.id);
   if (!t) return res.status(404).json({ error: 'Table not found' });
   const settings = await getSettings();
@@ -310,7 +367,7 @@ router.get('/:id/orders', requireAuth, ah(async (req, res) => {
       const b = billForOrder.get(Number(o.id));
       return { ...o, bill_number: b ? b.bill_number : null, bill_status: b ? b.status : null };
     });
-  res.json({ table: await tableFull(t), current, history });
+  res.json({ table: redactToken(await tableFull(t), req.user), current, history });
 }));
 
 /** POST /api/tables/:id/reset — close session & free the table (after billing). */
@@ -358,6 +415,14 @@ router.post('/:id/transfer', requireAuth, requireRole(...MANAGER, 'waiter'), ah(
     writes.push({ type: 'update', ref: store.ref('bills', b.id), data: { table_id: to.id } });
   }
   await store.commitWrites(writes);
+  // The session now occupies the target table, so the per-table session claim
+  // has to move with it — otherwise the old table stays locked for ever and a
+  // stale claim could never be released by closeSession().
+  if (!await unique.claim('table_session', to.id, session.id)) {
+    await unique.forceRelease('table_session', to.id);
+    await unique.claim('table_session', to.id, session.id);
+  }
+  await unique.release('table_session', from.id, session.id);
 
   await audit(req, 'table_transfer', `${from.table_number} → ${to.table_number}`);
   await notify('table_transfer', 'Table transferred', `Session moved from ${from.table_number} to ${to.table_number}`, { from: from.id, to: to.id });

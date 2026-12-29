@@ -3,6 +3,7 @@
  * All data access is async (Firestore via store.js).
  */
 const store = require('./store');
+const unique = require('./unique');
 
 let io = null;
 function setIO(socketIo) { io = socketIo; }
@@ -33,14 +34,24 @@ async function unreadCount() {
 async function broadcastOrder(orderRef) {
   if (!io || !orderRef) return;
   const id = typeof orderRef === 'object' ? orderRef.id : orderRef;
-  const full = await getOrder(id);
+  const full = await getOrder(id, { withTableToken: true });
   if (!full) return;
-  io.to('staff').emit('order:update', full);
-  if (full.table_token) io.to(`table:${full.table_token}`).emit('order:update', full);
+  // Staff never see the table's secret QR token — only the table's own live
+  // page needs it (it is the room key).
+  const { table_token, ...staffView } = full;
+  io.to('staff').emit('order:update', staffView);
+  if (table_token) io.to(`table:${table_token}`).emit('order:update', full);
   io.to('staff').emit('orders:changed');
 }
 
-async function getOrder(id) {
+/**
+ * @param {object} [opts]
+ * @param {boolean} [opts.withTableToken] include the table's secret QR token.
+ *   Only the server-side socket routing may ask for it: sending it to a staff
+ *   client (or any other caller) would leak the credential that identifies a
+ *   table to the public API.
+ */
+async function getOrder(id, { withTableToken = false } = {}) {
   const order = await store.getById('orders', id);
   if (!order) return null;
   const table = order.table_id ? await store.getById('tables', order.table_id) : null;
@@ -48,7 +59,7 @@ async function getOrder(id) {
   return {
     ...order,
     table_number: table ? table.table_number : null,
-    table_token: table ? table.token : null,
+    ...(withTableToken ? { table_token: table ? table.token : null } : {}),
     items,
     items_summary: items.map((i) => `${i.dish_name} x${i.qty}`).join(', '),
   };
@@ -69,22 +80,60 @@ async function refreshTableStatus(tableId) {
   const status = open ? 'occupied' : (table.status === 'reserved' ? 'reserved' : 'available');
   if (status !== table.status) {
     const updated = await store.update('tables', tableId, { status });
-    if (io) io.to('staff').emit('table:update', updated);
+    if (io) {
+      const { token, ...safe } = updated; // never broadcast the QR token
+      io.to('staff').emit('table:update', safe);
+    }
   }
 }
 
-/** Get (or lazily open) the active session for a table. */
+/**
+ * Get (or lazily open) the active session for a table.
+ *
+ * Two orders placed at the same moment used to open TWO sessions for one
+ * table (both requests saw "no open session" and both inserted). A claim per
+ * table makes the second caller find the winner's session instead.
+ */
 async function getOpenSession(tableId) {
-  let session = await findOpenSession(tableId);
-  if (!session) {
-    session = await store.add('table_sessions', {
-      table_id: store.toNumericId(tableId),
+  const numericTableId = store.toNumericId(tableId);
+  const existing = await findOpenSession(numericTableId);
+  if (existing) return existing;
+
+  const sessionId = await store.reserveIds('table_sessions', 1);
+  const claimed = await unique.claim('table_session', numericTableId, sessionId);
+  if (!claimed) {
+    // Somebody else won the race: use their session. Retry briefly because the
+    // winner claims first and writes the document right after.
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const winner = await findOpenSession(numericTableId);
+      if (winner) return winner;
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+    // Claim holder vanished without writing (crashed / deleted). Take the
+    // claim over so the table is not stuck without a session for ever.
+    await unique.forceRelease('table_session', numericTableId);
+    if (!await unique.claim('table_session', numericTableId, sessionId)) {
+      throw new Error('Could not open a table session, please try again');
+    }
+  }
+
+  let session;
+  try {
+    session = await store.setWithId('table_sessions', sessionId, {
+      table_id: numericTableId,
       status: 'open',
       opened_at: store.nowISO(),
       closed_at: null,
     });
-    const updated = await store.update('tables', tableId, { status: 'occupied' });
-    if (io) io.to('staff').emit('table:update', updated);
+  } catch (e) {
+    // A claim without a session would block this table for ever.
+    await unique.release('table_session', numericTableId, sessionId);
+    throw e;
+  }
+  const updated = await store.update('tables', tableId, { status: 'occupied' });
+  if (io) {
+    const { token, ...safe } = updated;
+    io.to('staff').emit('table:update', safe);
   }
   return session;
 }
@@ -93,7 +142,11 @@ async function getOpenSession(tableId) {
 async function closeSession(sessionId) {
   const session = await store.getById('table_sessions', sessionId);
   if (!session) return;
-  await store.update('table_sessions', sessionId, { status: 'closed', closed_at: store.nowISO() }, { readBack: false });
+  if (session.status !== 'closed') {
+    await store.update('table_sessions', sessionId, { status: 'closed', closed_at: store.nowISO() }, { readBack: false });
+  }
+  // The session no longer occupies the table, so the next party may open one.
+  await unique.release('table_session', session.table_id, session.id);
   await refreshTableStatus(session.table_id);
 }
 

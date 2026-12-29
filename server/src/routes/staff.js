@@ -4,6 +4,7 @@
  */
 const express = require('express');
 const store = require('../store');
+const unique = require('../unique');
 const { hashPassword, requireAuth, requireRole, audit, ROLES, invalidateUserCache } = require('../auth');
 const { notify } = require('../util');
 
@@ -48,18 +49,31 @@ router.post('/', requireAuth, requireRole(...OWNER_ROLES), ah(async (req, res) =
   const emailNorm = String(email).trim().toLowerCase();
   const clash = await store.findOneWhere('users', 'email', emailNorm);
   if (clash) return res.status(409).json({ error: 'An account with this email already exists' });
-  const user = await store.add('users', {
-    name: String(name).trim(),
-    email: emailNorm,
-    phone: phone || null,
-    password_hash: hashPassword(password),
-    role,
-    branch_id: branch_id ? Number(branch_id) : null,
-    is_active: 1,
-    avatar_color: avatar_color || '#7c4a21',
-    created_at: store.nowISO(),
-    last_login: null,
-  });
+
+  // Two owners adding the same person at the same moment both passed the
+  // check above. The email is claimed atomically, so only one user row wins.
+  const userId = await store.reserveIds('users', 1);
+  if (!await unique.claim('user_email', emailNorm, userId)) {
+    return res.status(409).json({ error: 'An account with this email already exists' });
+  }
+  let user;
+  try {
+    user = await store.setWithId('users', userId, {
+      name: String(name).trim(),
+      email: emailNorm,
+      phone: phone || null,
+      password_hash: hashPassword(password),
+      role,
+      branch_id: branch_id ? Number(branch_id) : null,
+      is_active: 1,
+      avatar_color: avatar_color || '#7c4a21',
+      created_at: store.nowISO(),
+      last_login: null,
+    });
+  } catch (e) {
+    await unique.release('user_email', emailNorm, userId);
+    throw e;
+  }
   await audit(req, 'staff_create', `${name} as ${role}`);
   await notify('staff', 'New staff account created', `${name} joined as ${role}`, { user_id: user.id });
   res.status(201).json(serialize(user));
@@ -87,9 +101,11 @@ router.put('/:id', requireAuth, requireRole(...OWNER_ROLES), ah(async (req, res)
   if (password && String(password).length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters' });
 
   const emailNorm = email !== undefined ? String(email).trim().toLowerCase() : user.email;
-  if (emailNorm !== user.email) {
+  const emailChanged = emailNorm !== user.email;
+  if (emailChanged) {
     const clash = await store.findOneWhere('users', 'email', emailNorm);
     if (clash && Number(clash.id) !== Number(user.id)) return res.status(409).json({ error: 'Email already in use' });
+    if (!await unique.claim('user_email', emailNorm, user.id)) return res.status(409).json({ error: 'Email already in use' });
   }
 
   const patch = {
@@ -102,7 +118,14 @@ router.put('/:id', requireAuth, requireRole(...OWNER_ROLES), ah(async (req, res)
     branch_id: branch_id !== undefined ? (branch_id ? Number(branch_id) : null) : user.branch_id,
   };
   if (password) patch.password_hash = hashPassword(password);
-  const updated = await store.update('users', user.id, patch);
+  let updated;
+  try {
+    updated = await store.update('users', user.id, patch);
+  } catch (e) {
+    if (emailChanged) await unique.release('user_email', emailNorm, user.id);
+    throw e;
+  }
+  if (emailChanged) await unique.release('user_email', user.email, user.id);
   invalidateUserCache(user.id);
   await audit(req, 'staff_update', `${user.name}${role && role !== user.role ? ` role ${user.role} → ${role}` : ''}`);
   res.json(serialize(updated));
@@ -124,6 +147,7 @@ router.delete('/:id', requireAuth, requireRole('owner', 'super_admin'), ah(async
     return res.json({ message: `${user.name} deactivated (has order history)` });
   }
   await store.remove('users', user.id);
+  await unique.release('user_email', user.email, user.id);
   invalidateUserCache(user.id);
   await audit(req, 'staff_delete', user.name);
   res.json({ message: `${user.name} removed` });

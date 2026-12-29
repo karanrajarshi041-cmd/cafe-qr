@@ -13,7 +13,8 @@
     "seed": "node src/seed.js",
     "migrate:sqlite": "node --experimental-sqlite src/importSqlite.js",
     "test:firebase": "node src/testFirebase.js",
-    "doctor": "node src/healthcheck.js"
+    "doctor": "node src/healthcheck.js",
+    "test": "node --test test/*.test.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

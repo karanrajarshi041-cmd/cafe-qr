@@ -6,6 +6,7 @@ const express = require('express');
 const path = require('path');
 const multer = require('multer');
 const store = require('../store');
+const unique = require('../unique');
 const { requireAuth, requireRole, audit } = require('../auth');
 const { invalidateMenuCache } = require('./public');
 const { invalidateRecipeCache } = require('./orders');
@@ -160,12 +161,24 @@ router.post('/categories', requireAuth, requireRole(...ADMIN_ROLES), ah(async (r
   const slug = slugify(name);
   const existing = await store.findOneWhere('categories', 'slug', slug);
   if (existing) return res.status(409).json({ error: 'A category with this name already exists' });
-  const cat = await store.add('categories', {
-    name: String(name).trim(), slug, image: image || null,
-    sort_order: Number(sort_order) || 0,
-    is_active: is_active === false ? 0 : 1,
-    created_at: store.nowISO(),
-  });
+  // Two managers adding "Coffee" at the same time used to create two
+  // categories with the same slug — claim it atomically instead.
+  const categoryId = await store.reserveIds('categories', 1);
+  if (!await unique.claim('category_slug', slug, categoryId)) {
+    return res.status(409).json({ error: 'A category with this name already exists' });
+  }
+  let cat;
+  try {
+    cat = await store.setWithId('categories', categoryId, {
+      name: String(name).trim(), slug, image: image || null,
+      sort_order: Number(sort_order) || 0,
+      is_active: is_active === false ? 0 : 1,
+      created_at: store.nowISO(),
+    });
+  } catch (e) {
+    await unique.release('category_slug', slug, categoryId);
+    throw e;
+  }
   invalidateMenuCache();
   await audit(req, 'category_create', name);
   res.status(201).json(cat);
@@ -177,8 +190,12 @@ router.put('/categories/:id', requireAuth, requireRole(...ADMIN_ROLES), ah(async
   if (!cat) return res.status(404).json({ error: 'Category not found' });
   const { name, image, sort_order, is_active } = req.body || {};
   const slug = name ? slugify(name) : cat.slug;
+  const slugChanged = slug !== cat.slug;
   const clash = await store.findOneWhere('categories', 'slug', slug);
   if (clash && Number(clash.id) !== Number(cat.id)) return res.status(409).json({ error: 'A category with this name already exists' });
+  if (slugChanged && !await unique.claim('category_slug', slug, cat.id)) {
+    return res.status(409).json({ error: 'A category with this name already exists' });
+  }
   const updated = await store.update('categories', cat.id, {
     name: name ? String(name).trim() : cat.name,
     slug,
@@ -186,6 +203,7 @@ router.put('/categories/:id', requireAuth, requireRole(...ADMIN_ROLES), ah(async
     sort_order: sort_order !== undefined ? Number(sort_order) || 0 : cat.sort_order,
     is_active: is_active !== undefined ? (is_active ? 1 : 0) : cat.is_active,
   });
+  if (slugChanged) await unique.release('category_slug', cat.slug, cat.id);
   invalidateMenuCache();
   await audit(req, 'category_update', String(name || cat.name));
   res.json(updated);
@@ -198,6 +216,7 @@ router.delete('/categories/:id', requireAuth, requireRole(...ADMIN_ROLES), ah(as
   const dishes = await store.findWhere('dishes', 'category_id', Number(cat.id));
   await Promise.all(dishes.map((d) => store.update('dishes', d.id, { category_id: null, updated_at: store.nowISO() })));
   await store.remove('categories', cat.id);
+  await unique.release('category_slug', cat.slug, cat.id);
   invalidateMenuCache();
   await audit(req, 'category_delete', cat.name);
   res.json({ message: 'Category deleted' });

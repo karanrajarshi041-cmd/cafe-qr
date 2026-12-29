@@ -216,7 +216,7 @@ Copy `.env.example` → `server/.env`:
 |-----|---------|---------|
 | `PORT` | `3001` | API/static server port (Render injects its own `PORT` automatically — don't set it there) |
 | `NODE_ENV` | `development` | Set `production` on Render/Cloud Run |
-| `JWT_SECRET` | dev secret | **Change in production** (`openssl rand -hex 32`); Render Blueprint auto-generates it |
+| `JWT_SECRET` | *(required in production)* | Signing key for staff logins — **required** when `NODE_ENV=production` (the server refuses to start without it; `openssl rand -hex 32`). In development a random per-process secret is generated, so staff log in again after a restart. Render Blueprint auto-generates it |
 | `JWT_EXPIRES` | `12h` | Token lifetime |
 | `PUBLIC_URL` | auto (request host) | Origin baked into QR codes — set to your https domain, e.g. `https://cafe-qr-wdwv.onrender.com` |
 | `CORS_ORIGIN` | reflect request origin | Comma-separated allowed origins |
@@ -234,7 +234,7 @@ Firebase credential resolution order in `server/src/firebase.js`: JSON env vars 
 
 ## Database
 
-* **Cloud Firestore** is the live database (collections mirror the old tables; `orders` embed their `items`, `bills` carry an `orderIds` array). Populate it with `npm run seed`, or import the legacy SQLite database once with `npm run migrate:sqlite` (preview first with `--dry-run`). Numeric ids, 1/0 flags and ISO timestamps were preserved, so the API/frontend shapes are unchanged. Legacy reference schemas: `database/schema.sqlite.sql`, `database/schema.postgresql.sql`.
+* **Cloud Firestore** is the live database (collections mirror the old tables; `orders` embed their `items`, `bills` carry an `orderIds` array, and `unique_keys` holds one claim document per unique email / phone / coupon code / category slug / table number / open table session / order→bill link so concurrent requests cannot create duplicates). Populate it with `npm run seed`, or import the legacy SQLite database once with `npm run migrate:sqlite` (preview first with `--dry-run`). Numeric ids, 1/0 flags and ISO timestamps were preserved, so the API/frontend shapes are unchanged. Legacy reference schemas: `database/schema.sqlite.sql`, `database/schema.postgresql.sql`.
 * **Backup / restore** — Settings → System: download a JSON backup of every collection, or restore one (Super Admin only; replaces all current data).
 * **Reset demo data** — Settings → System → *Demo Data* (Owner / Super Admin): deletes every order, bill, payment, review, notification and customer profile, frees all tables, then regenerates a fresh 30-day demo history on top of your current menu, tables and staff. Menu, staff, inventory, reservations and settings are kept. API: `POST /api/system/reset-demo`.
 

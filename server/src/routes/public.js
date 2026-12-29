@@ -4,6 +4,7 @@
  */
 const express = require('express');
 const store = require('../store');
+const unique = require('../unique');
 const { notify, broadcastOrder, getOpenSession, findOpenSession, refreshTableStatus, getSettings, happyHourActive, money, getIO } = require('../util');
 
 const router = express.Router();
@@ -148,16 +149,20 @@ router.post('/orders', ah(async (req, res) => {
     const qty = Math.max(1, Math.min(50, Number(line.qty) || 1));
     let addons = [];
     try { addons = Array.isArray(line.addons) ? line.addons : JSON.parse(line.addons || '[]'); } catch { addons = []; }
-    const dishAddons = store.parseArray(dish.addons);
+    const dishAddons = store.parseArray(dish.addons).filter((x) => x && x.name);
     let addonTotal = 0;
     const cleanAddons = [];
     for (const a of addons) {
       const name = typeof a === 'string' ? a : a && a.name;
       if (!name) continue;
-      const known = dishAddons.find((x) => x.name === name);
-      const price = known ? Number(known.price) : Number(a.price) || 0;
-      cleanAddons.push({ name, price });
-      addonTotal += price;
+      // Prices are ALWAYS taken from the menu, never from the request body.
+      // Trusting the client let a customer post `price: -50` (a discount) or
+      // invent a cheaper add-on the cafe does not sell.
+      const known = dishAddons.find((x) => String(x.name) === String(name));
+      if (!known) continue;
+      const price = Math.max(0, money(Number(known.price) || 0));
+      cleanAddons.push({ name: known.name, price });
+      addonTotal = money(addonTotal + price);
     }
     let size = line.size ? String(line.size) : null;
     let sizeDelta = 0;
@@ -187,16 +192,25 @@ router.post('/orders', ah(async (req, res) => {
   if (phone && phone.length === 10) {
     let c = await store.findOneWhere('customers', 'phone', phone);
     if (!c) {
-      c = await store.add('customers', {
-        name: customer.name ? String(customer.name).slice(0, 80) : null,
-        phone, email: null,
-        loyalty_points: 0, total_orders: 0, total_spent: 0,
-        created_at: store.nowISO(), last_order_at: null,
-      });
-    } else if (customer && customer.name && !c.name) {
+      // Two guests (or the same guest double-tapping "order") used to create
+      // two customer rows with one phone number. Claim the number first: the
+      // loser of the race picks up the winner's profile.
+      const customerRowId = await store.reserveIds('customers', 1);
+      if (await unique.claim('customer_phone', phone, customerRowId)) {
+        c = await store.setWithId('customers', customerRowId, {
+          name: customer.name ? String(customer.name).slice(0, 80) : null,
+          phone, email: null,
+          loyalty_points: 0, total_orders: 0, total_spent: 0,
+          created_at: store.nowISO(), last_order_at: null,
+        });
+      } else {
+        c = await store.findOneWhere('customers', 'phone', phone);
+      }
+    }
+    if (c && customer && customer.name && !c.name) {
       c = await store.update('customers', c.id, { name: String(customer.name).slice(0, 80) });
     }
-    customerId = c.id;
+    customerId = c ? c.id : null;
   }
 
   const session = await getOpenSession(table.id);
