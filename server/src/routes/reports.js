@@ -18,15 +18,23 @@ const ah = store.ah;
 const VIEW = ['owner', 'manager', 'cashier'];
 
 function periodRange(period, from, to) {
-  const now = new Date();
-  const iso = (d) => d.toISOString().slice(0, 10);
+  // Cafe-local days (was: UTC dates from toISOString, shifting "today" by
+  // the cafe's UTC offset). Offsets are pure calendar math on date strings.
+  const today = store.todayISO();
+  const shift = (n) => store.addDaysToDateStr(today, n);
+  const yearAgoPlus1 = () => {
+    const d = new Date(`${today}T00:00:00Z`);
+    d.setUTCFullYear(d.getUTCFullYear() - 1);
+    d.setUTCDate(d.getUTCDate() + 1);
+    return d.toISOString().slice(0, 10);
+  };
   switch (period) {
-    case 'daily': return { from: iso(now), to: iso(now), label: 'Today' };
-    case 'weekly': { const s = new Date(now); s.setDate(now.getDate() - 6); return { from: iso(s), to: iso(now), label: 'Last 7 days' }; }
-    case 'monthly': { const s = new Date(now); s.setDate(now.getDate() - 29); return { from: iso(s), to: iso(now), label: 'Last 30 days' }; }
-    case 'yearly': { const s = new Date(now); s.setFullYear(now.getFullYear() - 1); s.setDate(s.getDate() + 1); return { from: iso(s), to: iso(now), label: 'Last 12 months' }; }
-    case 'custom': return { from: from || iso(now), to: to || iso(now), label: `${from} → ${to}` };
-    default: return { from: iso(now), to: iso(now), label: 'Today' };
+    case 'daily': return { from: today, to: today, label: 'Today' };
+    case 'weekly': return { from: shift(-6), to: today, label: 'Last 7 days' };
+    case 'monthly': return { from: shift(-29), to: today, label: 'Last 30 days' };
+    case 'yearly': return { from: yearAgoPlus1(), to: today, label: 'Last 12 months' };
+    case 'custom': return { from: from || today, to: to || today, label: `${from} → ${to}` };
+    default: return { from: today, to: today, label: 'Today' };
   }
 }
 
@@ -37,7 +45,7 @@ const inRange = (range, v) => {
 const dayOf = (v) => store.datePart(v);
 const hourOf = (v) => {
   const d = store.toDate(v);
-  return d ? String(d.getUTCHours()).padStart(2, '0') : '';
+  return d ? String(Math.floor(store.minutesInTz(d) / 60)).padStart(2, '0') : '';
 };
 const monthOf = (v) => store.datePart(v).slice(0, 7);
 
@@ -319,7 +327,7 @@ router.get('/cancelled', requireAuth, requireRole(...VIEW), ah(async (req, res) 
 
 /** GET /api/reports/inventory — stock value, low stock, purchases. */
 router.get('/inventory', requireAuth, requireRole(...VIEW, 'kitchen'), ah(async (_req, res) => {
-  const since30 = new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString().slice(0, 10);
+  const since30 = store.addDaysToDateStr(store.todayISO(), -30);
   const [ingredients, suppliers, movements, purchasesList] = await Promise.all([
     cachedList('ingredients'), cachedList('suppliers'),
     store.queryRange('stock_movements', 'created_at', since30),

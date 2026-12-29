@@ -73,35 +73,120 @@ async function refreshTableStatus(tableId) {
   }
 }
 
-/** Get (or lazily open) the active session for a table. */
+/**
+ * Get (or lazily open) the active session for a table.
+ *
+ * Exactly one open session per table is enforced with a unique claim
+ * (`table_sessions.table_id = <tableId>` in unique_keys), created in the
+ * same transaction as the session itself. Two customers ordering at the
+ * same table at the same moment used to race find-then-add and create two
+ * open sessions (the older one's orders then vanished from the customer
+ * menu). Legacy databases without claims are adopted: an existing open
+ * session found by query is claimed instead of creating a second one.
+ */
 async function getOpenSession(tableId) {
-  let session = await findOpenSession(tableId);
-  if (!session) {
-    session = await store.add('table_sessions', {
-      table_id: store.toNumericId(tableId),
-      status: 'open',
-      opened_at: store.nowISO(),
-      closed_at: null,
+  const tid = store.toNumericId(tableId) ?? tableId;
+  const claimRef = store.uniqueRef('table_sessions', 'table_id', tid);
+  const tableRef = store.ref('tables', tid);
+  const counterRef = store.ref('counters', 'id_table_sessions');
+  let created = false;
+  const session = await store.db.runTransaction(async (tx) => {
+    created = false;
+    // ---- read phase ----
+    const claimSnap = await tx.get(claimRef);
+    let existing = null;
+    if (claimSnap.exists) {
+      const ss = await tx.get(store.ref('table_sessions', claimSnap.data().entity_id));
+      if (ss.exists && ss.data().status === 'open' && Number(ss.data().table_id) === Number(tid)) {
+        existing = store.parseSnap(ss);
+      }
+    }
+    if (!existing) {
+      const qs = await tx.get(store.col('table_sessions').where('table_id', '==', tid));
+      const open = qs.docs.map(store.parseSnap).filter((s) => s.status === 'open')
+        .sort((a, b) => Number(a.id) - Number(b.id));
+      existing = open.length ? open[open.length - 1] : null;
+    }
+    const tableSnap = await tx.get(tableRef);
+    const counterSnap = await tx.get(counterRef);
+    // ---- write phase ----
+    const claimFor = (sid) => ({
+      collection: 'table_sessions', field: 'table_id', value: String(tid),
+      entity_id: sid, created_at: store.nowISO(),
     });
-    const updated = await store.update('tables', tableId, { status: 'occupied' });
-    if (io) io.to('staff').emit('table:update', updated);
+    if (existing) {
+      if (!claimSnap.exists || Number(claimSnap.data().entity_id) !== Number(existing.id)) {
+        tx.set(claimRef, claimFor(existing.id)); // create or adopt/replace stale claim
+      }
+      if (tableSnap.exists && tableSnap.data().status !== 'occupied') {
+        tx.update(tableRef, { status: 'occupied' });
+      }
+      return existing;
+    }
+    const sid = (counterSnap.exists ? Number(counterSnap.data().value || 0) : 0) + 1;
+    const doc = { table_id: tid, status: 'open', opened_at: store.nowISO(), closed_at: null, id: sid };
+    tx.create(store.ref('table_sessions', sid), doc);
+    tx.set(claimRef, claimFor(sid)); // upsert: also repairs a stale claim
+    tx.set(counterRef, { name: 'id_table_sessions', value: sid });
+    if (tableSnap.exists && tableSnap.data().status !== 'occupied') {
+      tx.update(tableRef, { status: 'occupied' });
+    }
+    created = true;
+    return doc;
+  });
+  if (created && io) {
+    const updated = await store.getById('tables', tid);
+    if (updated) io.to('staff').emit('table:update', updated);
   }
   return session;
 }
 
-/** Close a table session (after billing) and free the table. */
+/** Close a table session (after billing) and free the table. Atomically
+ *  releases the table's session claim so the next order opens a fresh one. */
 async function closeSession(sessionId) {
-  const session = await store.getById('table_sessions', sessionId);
-  if (!session) return;
-  await store.update('table_sessions', sessionId, { status: 'closed', closed_at: store.nowISO() }, { readBack: false });
-  await refreshTableStatus(session.table_id);
+  const sessionRef = store.ref('table_sessions', sessionId);
+  let tableId = null;
+  let tableChanged = null;
+  await store.db.runTransaction(async (tx) => {
+    tableChanged = null;
+    const snap = await tx.get(sessionRef);
+    if (!snap.exists) return;
+    const session = store.parseSnap(snap);
+    tableId = session.table_id;
+    const claimRef = store.uniqueRef('table_sessions', 'table_id', tableId);
+    const claimSnap = await tx.get(claimRef);
+    const tableRef = store.ref('tables', tableId);
+    const tableSnap = await tx.get(tableRef);
+    if (session.status !== 'closed') {
+      tx.update(sessionRef, { status: 'closed', closed_at: store.nowISO() });
+    }
+    if (claimSnap.exists && Number(claimSnap.data().entity_id) === Number(session.id)) {
+      tx.delete(claimRef);
+    }
+    if (tableSnap.exists) {
+      const status = tableSnap.data().status === 'reserved' ? 'reserved' : 'available';
+      if (status !== tableSnap.data().status) {
+        tx.update(tableRef, { status });
+        tableChanged = { ...store.parseSnap(tableSnap), status };
+      }
+    }
+  });
+  if (tableChanged && io) io.to('staff').emit('table:update', tableChanged);
 }
 
-/** Happy-hour pricing check against settings. */
-function happyHourActive(settings) {
-  if (!settings || !settings.happy_hour_enabled) return false;
-  const d = new Date();
-  const mins = d.getHours() * 60 + d.getMinutes();
+/** Settings flags are stored as 1/0 (legacy SQLite shape) but may arrive
+ *  as booleans or strings from imports — treat anything but an explicit
+ *  off value as off, instead of truthiness ('0' is truthy in JS!). */
+function flagOn(v) {
+  return v === 1 || v === true || v === '1' || v === 'true';
+}
+
+/** Happy-hour pricing check against settings, in the cafe's timezone
+ *  (settings.timezone when set). `at` is injectable for tests. */
+function happyHourActive(settings, at = new Date()) {
+  if (!settings || !flagOn(settings.happy_hour_enabled)) return false;
+  const tz = settings.timezone || store.CAFE_TIMEZONE;
+  const mins = store.minutesInTz(at, tz);
   const [sh, sm] = (settings.happy_hour_start || '16:00').split(':').map(Number);
   const [eh, em] = (settings.happy_hour_end || '18:00').split(':').map(Number);
   const start = sh * 60 + sm, end = eh * 60 + em;
@@ -131,6 +216,7 @@ const SETTINGS_DEFAULTS = {
   happy_hour_percent: 10,
   loyalty_percent: 2,
   table_session_timeout_min: 180,
+  timezone: store.CAFE_TIMEZONE,
   updated_at: null,
 };
 
@@ -165,5 +251,5 @@ const money = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 module.exports = {
   setIO, getIO, notify, unreadCount, broadcastOrder, getOrder,
   findOpenSession, refreshTableStatus, getOpenSession, closeSession,
-  happyHourActive, getSettings, invalidateSettings, money, SETTINGS_DEFAULTS,
+  happyHourActive, flagOn, getSettings, invalidateSettings, money, SETTINGS_DEFAULTS,
 };

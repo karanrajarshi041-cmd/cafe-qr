@@ -7,8 +7,8 @@ const express = require('express');
 const PDFDocument = require('pdfkit');
 const store = require('../store');
 const { requireAuth, requireRole, audit } = require('../auth');
-const { notify, getSettings, closeSession, refreshTableStatus, money, broadcastOrder } = require('../util');
-const { deductInventory } = require('./orders');
+const { notify, getSettings, money, broadcastOrder, flagOn, SETTINGS_DEFAULTS } = require('../util');
+const { buildDeduction, deductionIngredientIds, writeDeduction, notifyLowStock, getRecipesCached } = require('./orders');
 
 const router = express.Router();
 const ah = store.ah;
@@ -35,18 +35,31 @@ async function refundsForBill(billId, payments) {
   return [...byId.values()];
 }
 
-/** Recompute bill totals from its orders + discount. */
-async function recomputeBill(billId) {
-  const bill = await store.getById('bills', billId);
-  if (!bill) return null;
-  const settings = await getSettings();
-  const orderIds = Array.isArray(bill.orderIds) ? bill.orderIds : [];
-  const orders = [];
-  for (const oid of orderIds) {
-    const o = await store.getById('orders', oid);
-    if (o) orders.push(o);
-  }
+/* ------------------------------------------------------------------------ */
+/* Transactional billing core.
+ *
+ * Every bill mutation (create / discount / merge / split / pay / refund /
+ * void / recompute) runs in ONE Firestore transaction that reads the bill
+ * document first and writes it back. The bill doc is therefore the
+ * serializer: two concurrent pays (double-click, two cashiers) conflict on
+ * it, one retries on fresh state and is rejected/clamped correctly —
+ * instead of both recording a full payment against the same stale `due`.
+ * Finalising a payment (complete orders, deduct stock, coupon usage,
+ * loyalty, close session) happens in the SAME transaction, so it can also
+ * only ever happen once.
+ * All reads in each transaction happen before any writes (Firestore
+ * transaction reads do not see the transaction's own writes).
+ */
+/* ------------------------------------------------------------------------ */
 
+function httpError(status, message) {
+  const e = new Error(message);
+  e.httpStatus = status;
+  return e;
+}
+
+/** Pure totals computation — same arithmetic as the old recomputeBill. */
+function computeBillTotals({ bill, orders, payments, refunds, settings, coupon }) {
   const subtotal = money(orders.reduce((s, o) => s + Number(o.subtotal), 0));
   const orderDiscount = money(orders.reduce((s, o) => s + Number(o.discount), 0));
 
@@ -62,35 +75,138 @@ async function recomputeBill(billId) {
       discountCode = dc;
     }
   } else if (dc) {
-    const c = await store.findOneWhere('coupons', 'code', dc);
-    if (c && c.is_active && (!c.expires_at || new Date(c.expires_at) >= new Date()) && subtotal >= Number(c.min_order)) {
+    const c = coupon;
+    if (c && flagOn(c.is_active) && (!c.expires_at || new Date(c.expires_at) >= new Date()) && subtotal >= Number(c.min_order)) {
       couponDiscount = c.type === 'percent' ? money(subtotal * Number(c.value) / 100) : Math.min(Number(c.value), subtotal);
       discountCode = c.code;
     }
   }
   const discount = money(orderDiscount + couponDiscount);
   const taxable = money(Math.max(0, subtotal - discount));
-  const tax = settings.gst_enabled ? money(taxable * Number(settings.gst_percent) / 100) : 0;
-  const service_charge = settings.service_charge_enabled ? money(taxable * Number(settings.service_charge_percent) / 100) : 0;
+  const tax = flagOn(settings.gst_enabled) ? money(taxable * Number(settings.gst_percent) / 100) : 0;
+  const service_charge = flagOn(settings.service_charge_enabled) ? money(taxable * Number(settings.service_charge_percent) / 100) : 0;
   const raw = money(taxable + tax + service_charge);
   const total = Math.round(raw);
   const round_off = money(total - raw);
 
-  const payments = await store.findWhere('payments', 'bill_id', Number(bill.id));
   const paidGross = money(payments.filter((p) => ['success', 'refunded'].includes(p.status)).reduce((s, p) => s + Number(p.amount), 0));
-  const billRefunds = await refundsForBill(bill.id, payments);
-  const refunded = money(billRefunds.reduce((s, r) => s + Number(r.amount), 0));
+  const refunded = money(refunds.reduce((s, r) => s + Number(r.amount), 0));
   const netPaid = money(paidGross - refunded);
   const due = money(Math.max(0, total - netPaid));
   const status = netPaid <= 0 ? 'open' : (due <= 0.009 ? 'paid' : 'partially_paid');
 
-  const updated = await store.update('bills', billId, {
-    subtotal, discount, discount_code: discountCode, tax_percent: Number(settings.gst_percent),
-    tax, service_charge, round_off, total, paid: netPaid, due,
+  return {
+    subtotal, discount, discount_code: discountCode,
+    tax_percent: Number(settings.gst_percent) || 0,
+    tax, service_charge, round_off, total,
+    paid: netPaid, due,
     status: bill.status === 'void' ? 'void' : status,
-    updated_at: store.nowISO(),
+  };
+}
+
+function computedBillPatch(computed, now) {
+  return {
+    subtotal: computed.subtotal, discount: computed.discount,
+    discount_code: computed.discount_code, tax_percent: computed.tax_percent,
+    tax: computed.tax, service_charge: computed.service_charge,
+    round_off: computed.round_off, total: computed.total,
+    paid: computed.paid, due: computed.due, status: computed.status,
+    updated_at: now,
+  };
+}
+
+/** Read docs by id inside tx (sequential; transaction reads must precede writes). */
+async function txGetAllDocs(tx, collection, ids) {
+  const out = [];
+  for (const id of [...new Set((ids || []).filter((v) => v !== null && v !== undefined && v !== ''))]) {
+    const s = await tx.get(store.ref(collection, id));
+    if (s.exists) out.push(store.parseSnap(s));
+  }
+  return out;
+}
+
+async function txSettings(tx) {
+  const s = await tx.get(store.ref('settings', 1));
+  return { ...SETTINGS_DEFAULTS, ...(s.exists ? s.data() : {}) };
+}
+
+/** Refunds for a bill inside tx: union of bill_id == bill and payment_id in the bill's payments. */
+async function txRefundsForBill(tx, billId, payments) {
+  const byId = new Map();
+  const byBill = await tx.get(store.col('refunds').where('bill_id', '==', Number(billId)));
+  for (const d of byBill.docs) { const r = store.parseSnap(d); byId.set(Number(r.id), r); }
+  const paymentIds = [...new Set((payments || []).map((p) => Number(p.id)).filter((v) => Number.isFinite(v)))];
+  for (let i = 0; i < paymentIds.length; i += 30) {
+    const snap = await tx.get(store.col('refunds').where('payment_id', 'in', paymentIds.slice(i, i + 30)));
+    for (const d of snap.docs) { const r = store.parseSnap(d); byId.set(Number(r.id), r); }
+  }
+  return [...byId.values()];
+}
+
+/** Load everything computeBillTotals needs for `bill` — reads only. */
+async function txLoadBillContext(tx, bill) {
+  const orders = await txGetAllDocs(tx, 'orders', Array.isArray(bill.orderIds) ? bill.orderIds : []);
+  const paySnap = await tx.get(store.col('payments').where('bill_id', '==', Number(bill.id)));
+  const payments = paySnap.docs.map(store.parseSnap);
+  const refunds = await txRefundsForBill(tx, bill.id, payments);
+  let coupon = null;
+  const dc = bill.discount_code;
+  if (dc && !String(dc).startsWith('MANUAL ')) {
+    const cs = await tx.get(store.col('coupons').where('code', '==', String(dc)));
+    coupon = cs.docs.length ? store.parseSnap(cs.docs[0]) : null;
+  }
+  const settings = await txSettings(tx);
+  return { orders, payments, refunds, coupon, settings };
+}
+
+/** Recompute bill totals from its orders + discount (transactional). */
+async function recomputeBill(billId) {
+  return store.db.runTransaction(async (tx) => {
+    const billRef = store.ref('bills', billId);
+    const snap = await tx.get(billRef);
+    if (!snap.exists) return null;
+    const bill = store.parseSnap(snap);
+    const ctx = await txLoadBillContext(tx, bill);
+    const computed = computeBillTotals({ bill, ...ctx });
+    const patch = computedBillPatch(computed, store.nowISO());
+    tx.update(billRef, patch);
+    return { ...bill, ...patch };
   });
-  return updated;
+}
+
+/**
+ * Run a bill mutation atomically: read bill + context, let `mutator`
+ * adjust a draft (discount_code / split_parts / orderIds / status) using
+ * in-transaction reads, recompute totals, write once. Mutators may throw
+ * httpError(4xx, ...) — it becomes the route's response.
+ */
+async function mutateBill(billId, mutator) {
+  return store.db.runTransaction(async (tx) => {
+    const billRef = store.ref('bills', billId);
+    const snap = await tx.get(billRef);
+    if (!snap.exists) throw httpError(404, 'Bill not found');
+    const bill = store.parseSnap(snap);
+    const draft = { ...bill };
+    let ctx = await txLoadBillContext(tx, bill);
+    await mutator({ tx, bill, draft, ctx });
+    const contextChanged =
+      String(draft.discount_code ?? '') !== String(bill.discount_code ?? '') ||
+      JSON.stringify(draft.orderIds || []) !== JSON.stringify(bill.orderIds || []);
+    if (contextChanged) ctx = await txLoadBillContext(tx, draft);
+    const computed = computeBillTotals({ bill: draft, ...ctx });
+    const patch = computedBillPatch(computed, store.nowISO());
+    for (const k of ['discount_code', 'split_parts', 'orderIds']) {
+      if (JSON.stringify(draft[k] ?? null) !== JSON.stringify(bill[k] ?? null)) patch[k] = draft[k];
+    }
+    patch.status = draft.status === 'void' ? 'void' : computed.status;
+    tx.update(billRef, patch);
+    return { ...draft, ...patch };
+  });
+}
+
+async function sendHttpError(res, e) {
+  if (e && e.httpStatus) return res.status(e.httpStatus).json({ error: e.message });
+  throw e;
 }
 
 async function billFull(id) {
@@ -115,18 +231,6 @@ async function billFull(id) {
     refunds.push({ ...r, authorized_by_name: u ? u.name : null });
   }
   return { ...bill, table_number: table ? table.table_number : null, orders, payments, refunds };
-}
-
-/** Load all bills with their orderIds as a Set, for open-bill lookups. */
-async function openBillOrderMap(excludeBillId = null) {
-  const bills = await store.list('bills');
-  const map = new Map(); // orderId -> bill
-  for (const b of bills) {
-    if (!['open', 'partially_paid'].includes(b.status)) continue;
-    if (excludeBillId != null && Number(b.id) === Number(excludeBillId)) continue;
-    for (const oid of Array.isArray(b.orderIds) ? b.orderIds : []) map.set(Number(oid), b);
-  }
-  return map;
 }
 
 /* ------------------------------- Queries ------------------------------- */
@@ -209,12 +313,17 @@ router.get('/', requireAuth, ah(async (req, res) => {
   // Single-field targeted query (status OR created_at range) when filters
   // are present; unfiltered listing only when no filters are given.
   let rows;
-  if (status && status !== 'all') {
+  if (table) {
+    rows = await store.findWhere('bills', 'table_id', Number(table));
+    if (status && status !== 'all') rows = rows.filter((b) => b.status === status);
+  } else if (status && status !== 'all') {
     rows = await store.findWhere('bills', 'status', status);
   } else if (from || to) {
     rows = await store.queryRange('bills', 'created_at', from || null, to ? nextDay(to) : null);
   } else {
-    rows = await store.list('bills');
+    // Unfiltered: newest 400 bills (the response slices to 400 anyway)
+    // instead of downloading every bill ever written.
+    rows = await store.queryRange('bills', null, null, null, { orderByField: 'id', orderDirection: 'desc', limit: 400 });
   }
   if (from) rows = rows.filter((b) => store.datePart(b.created_at) >= from);
   if (to) rows = rows.filter((b) => store.datePart(b.created_at) <= to);
@@ -336,289 +445,457 @@ router.get('/:id/invoice.pdf', requireAuth, ah(async (req, res) => {
 
 /* ------------------------------ Mutations ------------------------------ */
 
-/** POST /api/bills — create a bill for a table (merges all open orders of that table). */
+/** POST /api/bills — create a bill for a table (merges all open orders of that table).
+ *  Transactional: duplicate-open-bill check (targeted array-contains queries,
+ *  was: list every bill), INV number + bill id allocation, and the bill
+ *  document itself commit atomically — two cashiers billing the same table
+ *  can no longer create two open bills for the same orders. */
 router.post('/', requireAuth, requireRole(...BILLER_ROLES), ah(async (req, res) => {
   const { table_id, order_ids } = req.body || {};
-  let orders = [];
-  if (Array.isArray(order_ids) && order_ids.length) {
-    for (const oid of order_ids) {
-      const o = await store.getById('orders', Number(oid));
-      if (o) orders.push(o);
-    }
-    if (orders.length !== order_ids.length) return res.status(400).json({ error: 'Some orders no longer exist' });
-  } else if (table_id) {
-    const openMap = await openBillOrderMap();
-    const tableOrders = await store.findWhere('orders', 'table_id', Number(table_id));
-    orders = tableOrders
-      .filter((o) => !['cancelled', 'completed'].includes(o.status) && !openMap.has(Number(o.id)))
-      .sort((a, b) => Number(a.id) - Number(b.id));
-    if (!orders.length) return res.status(400).json({ error: 'No open orders to bill for this table' });
-  } else {
+  if (!((Array.isArray(order_ids) && order_ids.length) || table_id)) {
     return res.status(400).json({ error: 'table_id or order_ids is required' });
   }
-  const cancelled = orders.filter((o) => o.status === 'cancelled');
-  if (cancelled.length === orders.length) return res.status(400).json({ error: 'All selected orders are cancelled' });
-  orders = orders.filter((o) => o.status !== 'cancelled');
-  const tableId = orders[0].table_id;
-  if (orders.some((o) => Number(o.table_id) !== Number(tableId))) return res.status(400).json({ error: 'Orders must belong to the same table to merge' });
-
-  const openMap = await openBillOrderMap();
-  const existing = openMap.get(Number(orders[0].id));
-  if (existing) return res.json(await billFull(existing.id));
-
-  const billNumber = await store.nextNumber('bill', 'INV');
-  const settings = await getSettings();
-  const bill = await store.add('bills', {
-    bill_number: billNumber,
-    table_id: tableId,
-    session_id: orders[0].session_id || null,
-    status: 'open',
-    orderIds: orders.map((o) => Number(o.id)),
-    subtotal: 0, discount: 0, discount_code: null,
-    tax_percent: Number(settings.gst_percent) || 0, tax: 0,
-    service_charge: 0, round_off: 0, total: 0, paid: 0, due: 0,
-    split_parts: 1,
-    created_at: store.nowISO(), updated_at: store.nowISO(), closed_at: null,
-  });
-  const updated = await recomputeBill(bill.id);
-  await audit(req, 'bill_create', `${billNumber} (${orders.length} order(s))`);
-  const table = tableId ? await store.getById('tables', tableId) : null;
-  await notify('bill_created', `Bill ${billNumber} generated`,
-    `${table ? 'Table ' + table.table_number : ''} — ${await CUR()}${Number(updated.total).toFixed(2)}`, { bill_id: bill.id });
-  res.status(201).json(await billFull(bill.id));
+  await getSettings(); // ensure the settings doc exists before tx reads it
+  let result;
+  try {
+    result = await store.db.runTransaction(async (tx) => {
+      // ---- read phase ----
+      let orders = [];
+      if (Array.isArray(order_ids) && order_ids.length) {
+        const uniqIds = [...new Set(order_ids.map((v) => Number(v)))];
+        for (const oid of uniqIds) {
+          const s = await tx.get(store.ref('orders', oid));
+          if (!s.exists) throw httpError(400, 'Some orders no longer exist');
+          orders.push(store.parseSnap(s));
+        }
+      } else {
+        const qs = await tx.get(store.col('orders').where('table_id', '==', Number(table_id)));
+        const tableOrders = qs.docs.map(store.parseSnap).sort((a, b) => Number(a.id) - Number(b.id));
+        for (const o of tableOrders) {
+          if (['cancelled', 'completed'].includes(o.status)) continue;
+          const bs = await tx.get(store.col('bills').where('orderIds', 'array-contains', Number(o.id)));
+          const onOpenBill = bs.docs.map(store.parseSnap).some((b) => ['open', 'partially_paid'].includes(b.status));
+          if (!onOpenBill) orders.push(o);
+        }
+        if (!orders.length) throw httpError(400, 'No open orders to bill for this table');
+      }
+      const cancelled = orders.filter((o) => o.status === 'cancelled');
+      if (cancelled.length === orders.length) throw httpError(400, 'All selected orders are cancelled');
+      orders = orders.filter((o) => o.status !== 'cancelled');
+      const tableId = orders[0].table_id;
+      if (orders.some((o) => Number(o.table_id) !== Number(tableId))) {
+        throw httpError(400, 'Orders must belong to the same table to merge');
+      }
+      const bs0 = await tx.get(store.col('bills').where('orderIds', 'array-contains', Number(orders[0].id)));
+      const existing = bs0.docs.map(store.parseSnap)
+        .filter((b) => ['open', 'partially_paid'].includes(b.status))
+        .sort((a, b) => Number(a.id) - Number(b.id))[0];
+      if (existing) return { existingId: existing.id };
+      const settings = await txSettings(tx);
+      const numSnap = await tx.get(store.ref('counters', 'num_bill'));
+      const idSnap = await tx.get(store.ref('counters', 'id_bills'));
+      // ---- write phase ----
+      const billNumVal = (numSnap.exists ? Number(numSnap.data().value || 0) : 0) + 1;
+      const billId = (idSnap.exists ? Number(idSnap.data().value || 0) : 0) + 1;
+      const billNumber = `INV-${String(billNumVal).padStart(4, '0')}`;
+      const now = store.nowISO();
+      const draft = {
+        id: billId, bill_number: billNumber, table_id: tableId,
+        session_id: orders[0].session_id || null, status: 'open',
+        orderIds: orders.map((o) => Number(o.id)), discount_code: null, split_parts: 1,
+      };
+      const computed = computeBillTotals({ bill: draft, orders, payments: [], refunds: [], settings, coupon: null });
+      const billDoc = {
+        ...draft,
+        subtotal: computed.subtotal, discount: computed.discount, discount_code: null,
+        tax_percent: computed.tax_percent, tax: computed.tax,
+        service_charge: computed.service_charge, round_off: computed.round_off,
+        total: computed.total, paid: 0, due: computed.due, split_parts: 1,
+        created_at: now, updated_at: now, closed_at: null,
+      };
+      tx.create(store.ref('bills', billId), billDoc);
+      tx.set(store.ref('counters', 'num_bill'), { name: 'num_bill', value: billNumVal });
+      tx.set(store.ref('counters', 'id_bills'), { name: 'id_bills', value: billId });
+      return { billId, billNumber, total: computed.total, orderCount: orders.length, tableId };
+    });
+  } catch (e) {
+    return sendHttpError(res, e);
+  }
+  if (result.existingId) return res.json(await billFull(result.existingId));
+  await audit(req, 'bill_create', `${result.billNumber} (${result.orderCount} order(s))`);
+  const table = result.tableId ? await store.getById('tables', result.tableId) : null;
+  await notify('bill_created', `Bill ${result.billNumber} generated`,
+    `${table ? 'Table ' + table.table_number : ''} — ${await CUR()}${Number(result.total).toFixed(2)}`, { bill_id: result.billId });
+  res.status(201).json(await billFull(result.billId));
 }));
 
-/** POST /api/bills/:id/orders — merge more orders from the same table into this bill. */
+/** POST /api/bills/:id/orders — merge more orders from the same table into this bill.
+ *  Transactional (mutateBill): the "already on another open bill" check uses
+ *  targeted array-contains queries inside the transaction (was: list every
+ *  bill, then a separate update + recompute). */
 router.post('/:id/orders', requireAuth, requireRole(...BILLER_ROLES), ah(async (req, res) => {
-  const bill = await store.getById('bills', req.params.id);
-  if (!bill) return res.status(404).json({ error: 'Bill not found' });
-  if (!['open', 'partially_paid'].includes(bill.status)) return res.status(400).json({ error: 'Only open bills can receive more orders' });
+  const pre = await store.getById('bills', req.params.id);
+  if (!pre) return res.status(404).json({ error: 'Bill not found' });
+  if (!['open', 'partially_paid'].includes(pre.status)) return res.status(400).json({ error: 'Only open bills can receive more orders' });
   const { order_ids } = req.body || {};
   if (!Array.isArray(order_ids) || !order_ids.length) return res.status(400).json({ error: 'order_ids required' });
-  const openMap = await openBillOrderMap(bill.id);
-  const orderIds = new Set((bill.orderIds || []).map(Number));
   let added = 0;
-  for (const rawId of order_ids) {
-    const o = await store.getById('orders', Number(rawId));
-    if (!o || o.status === 'cancelled') continue;
-    if (Number(o.table_id) !== Number(bill.table_id)) return res.status(400).json({ error: 'Only orders from the same table can be merged' });
-    const inOther = openMap.get(Number(o.id));
-    if (inOther) return res.status(400).json({ error: `Order #${o.order_number} is already on another open bill` });
-    if (!orderIds.has(Number(o.id))) { orderIds.add(Number(o.id)); added++; }
+  try {
+    await mutateBill(pre.id, async ({ tx, bill, draft }) => {
+      if (!['open', 'partially_paid'].includes(bill.status)) throw httpError(400, 'Only open bills can receive more orders');
+      const orderIds = new Set((draft.orderIds || []).map(Number));
+      added = 0;
+      for (const rawId of order_ids) {
+        const os = await tx.get(store.ref('orders', Number(rawId)));
+        if (!os.exists) continue;
+        const o = store.parseSnap(os);
+        if (o.status === 'cancelled') continue;
+        if (Number(o.table_id) !== Number(bill.table_id)) throw httpError(400, 'Only orders from the same table can be merged');
+        const qs = await tx.get(store.col('bills').where('orderIds', 'array-contains', Number(o.id)));
+        const inOther = qs.docs.map(store.parseSnap)
+          .find((b) => ['open', 'partially_paid'].includes(b.status) && Number(b.id) !== Number(bill.id));
+        if (inOther) throw httpError(400, `Order #${o.order_number} is already on another open bill`);
+        if (!orderIds.has(Number(o.id))) { orderIds.add(Number(o.id)); added++; }
+      }
+      draft.orderIds = [...orderIds];
+    });
+  } catch (e) {
+    return sendHttpError(res, e);
   }
-  await store.update('bills', bill.id, { orderIds: [...orderIds], updated_at: store.nowISO() }, { readBack: false });
-  await recomputeBill(bill.id);
-  await audit(req, 'bill_merge', `${bill.bill_number} += ${added} order(s)`);
-  res.json({ ...(await billFull(bill.id)), message: `${added} order(s) merged` });
+  await audit(req, 'bill_merge', `${pre.bill_number} += ${added} order(s)`);
+  res.json({ ...(await billFull(pre.id)), message: `${added} order(s) merged` });
 }));
 
-/** POST /api/bills/:id/discount — apply a coupon code or manual discount (manager+ for manual). */
+/** POST /api/bills/:id/discount — apply a coupon code or manual discount (manager+ for manual).
+ *  Transactional (mutateBill): coupon validation reads the coupon inside the
+ *  transaction and the new discount + recomputed totals write atomically. */
 router.post('/:id/discount', requireAuth, requireRole(...BILLER_ROLES), ah(async (req, res) => {
-  const bill = await store.getById('bills', req.params.id);
-  if (!bill) return res.status(404).json({ error: 'Bill not found' });
-  if (!['open', 'partially_paid'].includes(bill.status)) return res.status(400).json({ error: 'This bill is already paid' });
+  const pre = await store.getById('bills', req.params.id);
+  if (!pre) return res.status(404).json({ error: 'Bill not found' });
+  if (!['open', 'partially_paid'].includes(pre.status)) return res.status(400).json({ error: 'This bill is already paid' });
   const { code, percent, amount, clear } = req.body || {};
-
-  if (clear) {
-    await store.update('bills', bill.id, { discount_code: null }, { readBack: false });
-    await recomputeBill(bill.id);
-    await audit(req, 'bill_discount_clear', bill.bill_number);
-    return res.json(await billFull(bill.id));
+  if (!clear && !code && percent === undefined && amount === undefined) {
+    return res.status(400).json({ error: 'Provide a coupon code, percent, amount, or clear flag' });
   }
-
-  async function billSubtotal() {
-    let s = 0;
-    for (const oid of bill.orderIds || []) {
-      const o = await store.getById('orders', oid);
-      if (o) s += Number(o.subtotal);
-    }
-    return s;
+  let auditAction = 'bill_discount_clear';
+  let auditDetails = pre.bill_number;
+  try {
+    await mutateBill(pre.id, async ({ tx, bill, draft, ctx }) => {
+      if (!['open', 'partially_paid'].includes(bill.status)) throw httpError(400, 'This bill is already paid');
+      const billSubtotal = () => money(ctx.orders.reduce((s, o) => s + Number(o.subtotal), 0));
+      if (clear) {
+        draft.discount_code = null;
+        auditAction = 'bill_discount_clear';
+        auditDetails = bill.bill_number;
+        return;
+      }
+      if (code) {
+        const codeNorm = String(code).trim().toUpperCase();
+        const cs = await tx.get(store.col('coupons').where('code', '==', codeNorm));
+        const c = cs.docs.length ? store.parseSnap(cs.docs[0]) : null;
+        if (!c || !flagOn(c.is_active)) throw httpError(404, 'Invalid coupon code');
+        if (c.expires_at && new Date(c.expires_at) < new Date()) throw httpError(400, 'This coupon has expired');
+        if (Number(c.used_count) >= Number(c.max_uses)) throw httpError(400, 'This coupon has reached its usage limit');
+        if (billSubtotal() < Number(c.min_order)) {
+          throw httpError(400, `Minimum order of ${await CUR()}${c.min_order} required for this coupon`);
+        }
+        draft.discount_code = c.code;
+        auditAction = 'bill_coupon';
+        auditDetails = `${bill.bill_number} ← ${c.code}`;
+        return;
+      }
+      if (req.user.role === 'cashier') throw httpError(403, 'Only managers can apply manual discounts');
+      let manualCode;
+      if (percent !== undefined) {
+        const p = Math.min(100, Math.max(0, Number(percent)));
+        if (!Number.isFinite(p)) throw httpError(400, 'Enter a valid percentage');
+        manualCode = `MANUAL ${p}%`;
+      } else {
+        const a = Math.min(Math.max(0, Number(amount) || 0), billSubtotal());
+        if (!Number.isFinite(a)) throw httpError(400, 'Enter a valid amount');
+        manualCode = `MANUAL ${await CUR()}${a}`;
+      }
+      draft.discount_code = manualCode;
+      auditAction = 'bill_manual_discount';
+      auditDetails = `${bill.bill_number}: ${manualCode}`;
+    });
+  } catch (e) {
+    return sendHttpError(res, e);
   }
-
-  if (code) {
-    const coupons = await store.list('coupons');
-    const c = coupons.find((x) => String(x.code).toUpperCase() === String(code).trim().toUpperCase() && x.is_active);
-    if (!c) return res.status(404).json({ error: 'Invalid coupon code' });
-    if (c.expires_at && new Date(c.expires_at) < new Date()) return res.status(400).json({ error: 'This coupon has expired' });
-    if (Number(c.used_count) >= Number(c.max_uses)) return res.status(400).json({ error: 'This coupon has reached its usage limit' });
-    const subtotal = await billSubtotal();
-    if (subtotal < Number(c.min_order)) return res.status(400).json({ error: `Minimum order of ${await CUR()}${c.min_order} required for this coupon` });
-    await store.update('bills', bill.id, { discount_code: c.code }, { readBack: false });
-    await recomputeBill(bill.id);
-    await audit(req, 'bill_coupon', `${bill.bill_number} ← ${c.code}`);
-    return res.json(await billFull(bill.id));
-  }
-
-  if (percent !== undefined || amount !== undefined) {
-    if (req.user.role === 'cashier') return res.status(403).json({ error: 'Only managers can apply manual discounts' });
-    const subtotal = await billSubtotal();
-    let manualCode;
-    if (percent !== undefined) {
-      const p = Math.min(100, Math.max(0, Number(percent)));
-      if (!Number.isFinite(p)) return res.status(400).json({ error: 'Enter a valid percentage' });
-      manualCode = `MANUAL ${p}%`;
-    } else {
-      const a = Math.min(Math.max(0, Number(amount) || 0), subtotal);
-      if (!Number.isFinite(a)) return res.status(400).json({ error: 'Enter a valid amount' });
-      manualCode = `MANUAL ${await CUR()}${a}`;
-    }
-    await store.update('bills', bill.id, { discount_code: manualCode, updated_at: store.nowISO() }, { readBack: false });
-    await recomputeBill(bill.id);
-    await audit(req, 'bill_manual_discount', `${bill.bill_number}: ${manualCode}`);
-    return res.json(await billFull(bill.id));
-  }
-
-  res.status(400).json({ error: 'Provide a coupon code, percent, amount, or clear flag' });
+  await audit(req, auditAction, auditDetails);
+  res.json(await billFull(pre.id));
 }));
 
 /** POST /api/bills/:id/split — split the due amount into N parts. */
 router.post('/:id/split', requireAuth, requireRole(...BILLER_ROLES), ah(async (req, res) => {
-  const bill = await store.getById('bills', req.params.id);
-  if (!bill) return res.status(404).json({ error: 'Bill not found' });
-  if (bill.status === 'paid') return res.status(400).json({ error: 'Bill is already fully paid' });
+  const pre = await store.getById('bills', req.params.id);
+  if (!pre) return res.status(404).json({ error: 'Bill not found' });
+  if (pre.status === 'paid') return res.status(400).json({ error: 'Bill is already fully paid' });
   const parts = Math.max(2, Math.min(12, Number(req.body.parts) || 2));
-  await store.update('bills', bill.id, { split_parts: parts, updated_at: store.nowISO() }, { readBack: false });
-  const updated = await recomputeBill(bill.id);
+  let updated;
+  try {
+    updated = await mutateBill(pre.id, async ({ bill, draft }) => {
+      if (bill.status === 'paid') throw httpError(400, 'Bill is already fully paid');
+      draft.split_parts = parts;
+    });
+  } catch (e) {
+    return sendHttpError(res, e);
+  }
   const perPart = money(updated.due / parts);
-  await audit(req, 'bill_split', `${bill.bill_number} into ${parts} parts`);
-  res.json({ ...(await billFull(bill.id)), parts: Array.from({ length: parts }, (_, i) => ({ part: i + 1, amount: perPart })) });
+  await audit(req, 'bill_split', `${pre.bill_number} into ${parts} parts`);
+  res.json({ ...(await billFull(pre.id)), parts: Array.from({ length: parts }, (_, i) => ({ part: i + 1, amount: perPart })) });
 }));
 
-/** POST /api/bills/:id/pay — record a payment (supports partial & split payments). */
+/** POST /api/bills/:id/pay — record a payment (supports partial & split payments).
+ *
+ * ONE transaction: read bill → compute fresh due → create payment → update
+ * bill totals → (if fully paid) complete orders, deduct stock, increment
+ * coupon usage, award loyalty, close the session — all atomically. The
+ * bill document serialises concurrent payments: a double-click or two
+ * cashiers racing the same bill can no longer both pay the full due, and
+ * finalisation (stock/loyalty/coupon) can only happen once. Notifications
+ * and audit entries happen after commit. */
 router.post('/:id/pay', requireAuth, requireRole(...BILLER_ROLES), ah(async (req, res) => {
-  const bill = await store.getById('bills', req.params.id);
-  if (!bill) return res.status(404).json({ error: 'Bill not found' });
-  if (bill.status === 'paid') return res.status(400).json({ error: 'This bill is already fully paid' });
+  const pre = await store.getById('bills', req.params.id);
+  if (!pre) return res.status(404).json({ error: 'Bill not found' });
+  if (pre.status === 'paid') return res.status(400).json({ error: 'This bill is already fully paid' });
   const { method, amount, reference, part } = req.body || {};
   if (!['cash', 'upi', 'card', 'online'].includes(method)) return res.status(400).json({ error: 'Invalid payment method' });
   const cur = await CUR();
+  await getSettings(); // ensure the settings doc exists before tx reads it
 
-  const fresh = await recomputeBill(bill.id);
-  let payAmount = amount === undefined || amount === null || amount === '' ? fresh.due : Number(amount);
-  if (!Number.isFinite(payAmount) || payAmount <= 0) return res.status(400).json({ error: 'Enter a valid payment amount' });
-  payAmount = money(Math.min(payAmount, fresh.due));
-  if (payAmount <= 0) return res.status(400).json({ error: 'Nothing due on this bill' });
+  let outcome = null;
+  try {
+    await store.db.runTransaction(async (tx) => {
+      outcome = null;
+      const now = store.nowISO();
+      const billRef = store.ref('bills', pre.id);
+      // ---- read phase ----
+      const billSnap = await tx.get(billRef);
+      if (!billSnap.exists) throw httpError(404, 'Bill not found');
+      const bill = store.parseSnap(billSnap);
+      if (bill.status === 'paid') throw httpError(400, 'This bill is already fully paid');
+      const ctx = await txLoadBillContext(tx, bill);
+      const fresh = computeBillTotals({ bill, ...ctx });
+      let payAmount = amount === undefined || amount === null || amount === '' ? fresh.due : Number(amount);
+      if (!Number.isFinite(payAmount) || payAmount <= 0) throw httpError(400, 'Enter a valid payment amount');
+      payAmount = money(Math.min(payAmount, fresh.due));
+      if (payAmount <= 0) throw httpError(400, 'Nothing due on this bill');
+      const payCounterRef = store.ref('counters', 'id_payments');
+      const payCounterSnap = await tx.get(payCounterRef);
+      const paymentId = (payCounterSnap.exists ? Number(payCounterSnap.data().value || 0) : 0) + 1;
+      const payment = {
+        id: paymentId, bill_id: bill.id, amount: payAmount, method, status: 'success',
+        reference: reference ? String(reference).slice(0, 80)
+          : (method !== 'cash' ? `TXN${Date.now().toString(36).toUpperCase()}${paymentId}` : null),
+        label: fresh.split_parts > 1 && part ? `Part ${part}/${fresh.split_parts}` : (payAmount < fresh.due ? 'Partial payment' : 'Full payment'),
+        created_at: now,
+      };
+      const computed = computeBillTotals({ bill, ...ctx, payments: [...ctx.payments, payment] });
+      const willComplete = computed.status === 'paid';
+      const completable = ctx.orders.filter((o) => o.status !== 'completed' && o.status !== 'cancelled');
 
-  const label = fresh.split_parts > 1 && part ? `Part ${part}/${fresh.split_parts}` : (payAmount < fresh.due ? 'Partial payment' : 'Full payment');
-  // Reserve the id first so a generated reference can be set in the SAME
-  // write (was: add + a second update for non-cash payments).
-  const paymentId = await store.reserveIds('payments', 1);
-  const payment = await store.setWithId('payments', paymentId, {
-    bill_id: bill.id, amount: payAmount, method, status: 'success',
-    reference: reference ? String(reference).slice(0, 80)
-      : (method !== 'cash' ? `TXN${Date.now().toString(36).toUpperCase()}${paymentId}` : null),
-    label, created_at: store.nowISO(),
-  });
+      let deductionPlan = null;
+      let movCounterSnap = null;
+      let lowList = [];
+      const fin = {};
+      if (willComplete) {
+        const recipes = await getRecipesCached();
+        const entries = completable.map((o) => ({ orderId: Number(o.id), items: Array.isArray(o.items) ? o.items : [] }));
+        const ingIds = deductionIngredientIds(entries, recipes);
+        const ingById = new Map();
+        for (const iid of ingIds) {
+          const s = await tx.get(store.ref('ingredients', iid));
+          if (s.exists) ingById.set(Number(iid), store.parseSnap(s));
+        }
+        if (ingIds.size) movCounterSnap = await tx.get(store.ref('counters', 'id_stock_movements'));
+        deductionPlan = buildDeduction(entries, recipes, ingById);
+        lowList = deductionPlan.lowStock;
+        const custIds = [...new Set(ctx.orders.map((o) => o.customer_id).filter((v) => v !== null && v !== undefined && v !== ''))];
+        fin.custById = new Map();
+        for (const cid of custIds) {
+          const s = await tx.get(store.ref('customers', cid));
+          if (s.exists) fin.custById.set(Number(cid), store.parseSnap(s));
+        }
+        if (bill.session_id) {
+          const ss = await tx.get(store.ref('table_sessions', bill.session_id));
+          fin.session = ss.exists ? store.parseSnap(ss) : null;
+        }
+        if (bill.table_id) {
+          const ts = await tx.get(store.ref('tables', bill.table_id));
+          fin.table = ts.exists ? store.parseSnap(ts) : null;
+        }
+        if (fin.session) {
+          fin.claimRef = store.uniqueRef('table_sessions', 'table_id', fin.session.table_id);
+          fin.claimSnap = await tx.get(fin.claimRef);
+        }
+      }
 
-  const updated = await recomputeBill(bill.id);
-  const full = await billFull(bill.id);
+      // ---- write phase ----
+      tx.create(store.ref('payments', paymentId), payment);
+      tx.set(payCounterRef, { name: 'id_payments', value: paymentId });
+      const billPatch = computedBillPatch(computed, now);
+      if (willComplete) billPatch.closed_at = now;
+      tx.update(billRef, billPatch);
 
-  if (updated.status === 'paid') {
-    await finalizeBill(updated, req.user.id);
-    const finalized = await billFull(bill.id);
-    await audit(req, 'bill_paid', `${updated.bill_number} paid ${cur}${updated.total} via ${method}`);
-    await notify('payment_completed', `Payment received · ${updated.bill_number}`,
-      `${cur}${Number(updated.total).toFixed(2)} via ${method.toUpperCase()}${full.table_number ? ' · Table ' + full.table_number : ''}`,
-      { bill_id: bill.id });
-    return res.json(finalized);
+      if (willComplete) {
+        for (const o of completable) {
+          tx.update(store.ref('orders', o.id), { status: 'completed', updated_at: now });
+        }
+        if (deductionPlan && deductionPlan.movements.length) {
+          writeDeduction(tx, deductionPlan, movCounterSnap, req.user.id);
+        }
+        if (computed.discount_code && !String(computed.discount_code).startsWith('MANUAL')
+          && ctx.coupon && ctx.coupon.code === computed.discount_code) {
+          tx.update(store.ref('coupons', ctx.coupon.id), { used_count: Number(ctx.coupon.used_count || 0) + 1 });
+        }
+        // Loyalty: proportional to each customer's share of this bill
+        // (was: every customer on the bill got the FULL bill's points and
+        // spend, and +1 order regardless of how many orders were theirs).
+        const ordersTotalSum = ctx.orders.reduce((s, o) => s + Number(o.total || 0), 0);
+        const byCust = new Map();
+        for (const o of ctx.orders) {
+          if (o.customer_id == null) continue;
+          const agg = byCust.get(Number(o.customer_id)) || { totalSum: 0, count: 0 };
+          agg.totalSum += Number(o.total || 0);
+          agg.count++;
+          byCust.set(Number(o.customer_id), agg);
+        }
+        for (const [cid, agg] of byCust) {
+          const cust = fin.custById.get(cid);
+          if (!cust) continue;
+          const share = ordersTotalSum > 0 ? agg.totalSum / ordersTotalSum : 0;
+          const points = Math.round(Number(computed.total) * share * Number(ctx.settings.loyalty_percent || 0) / 100);
+          tx.update(store.ref('customers', cid), {
+            loyalty_points: Number(cust.loyalty_points || 0) + points,
+            total_orders: Number(cust.total_orders || 0) + agg.count,
+            total_spent: money(Number(cust.total_spent || 0) + money(Number(computed.total) * share)),
+            last_order_at: now,
+          });
+        }
+        if (fin.session && fin.session.status === 'open') {
+          tx.update(store.ref('table_sessions', fin.session.id), { status: 'closed', closed_at: now });
+        }
+        if (fin.session && fin.claimSnap && fin.claimSnap.exists
+          && Number(fin.claimSnap.data().entity_id) === Number(fin.session.id)) {
+          tx.delete(fin.claimRef);
+        }
+        if (fin.table) {
+          const st = fin.table.status === 'reserved' ? 'reserved' : 'available';
+          if (st !== fin.table.status) tx.update(store.ref('tables', fin.table.id), { status: st });
+        }
+      }
+
+      outcome = {
+        paymentId, payAmount, willComplete, lowList,
+        completableIds: completable.map((o) => Number(o.id)),
+        billNumber: bill.bill_number, total: computed.total, due: computed.due,
+      };
+    });
+  } catch (e) {
+    return sendHttpError(res, e);
   }
-  await audit(req, 'bill_partial_payment', `${updated.bill_number} +${cur}${payAmount} via ${method}`);
-  await notify('payment_partial', `Partial payment · ${updated.bill_number}`,
-    `${cur}${payAmount.toFixed(2)} via ${method.toUpperCase()} · ${cur}${Number(updated.due).toFixed(2)} due`, { bill_id: bill.id });
+
+  if (outcome.lowList && outcome.lowList.length) await notifyLowStock(outcome.lowList);
+  const full = await billFull(pre.id);
+  if (outcome.willComplete) {
+    for (const oid of outcome.completableIds) await broadcastOrder({ id: oid });
+    await audit(req, 'bill_paid', `${outcome.billNumber} paid ${cur}${outcome.total} via ${method}`);
+    await notify('payment_completed', `Payment received · ${outcome.billNumber}`,
+      `${cur}${Number(outcome.total).toFixed(2)} via ${method.toUpperCase()}${full.table_number ? ' · Table ' + full.table_number : ''}`,
+      { bill_id: pre.id });
+    return res.json(await billFull(pre.id));
+  }
+  await audit(req, 'bill_partial_payment', `${outcome.billNumber} +${cur}${outcome.payAmount} via ${method}`);
+  await notify('payment_partial', `Partial payment · ${outcome.billNumber}`,
+    `${cur}${outcome.payAmount.toFixed(2)} via ${method.toUpperCase()} · ${cur}${Number(outcome.due).toFixed(2)} due`, { bill_id: pre.id });
   res.json(full);
 }));
 
-/** Finalize a fully paid bill: complete orders, close session, loyalty, stock. */
-async function finalizeBill(bill, userId) {
-  const fetched = await store.getMany('orders', bill.orderIds || []);
-  const fetchedById = new Map(fetched.map((o) => [Number(o.id), o]));
-  const orders = (bill.orderIds || []).map((oid) => fetchedById.get(Number(oid))).filter(Boolean);
-
-  const completable = orders.filter((o) => o.status !== 'completed' && o.status !== 'cancelled');
-  if (completable.length) {
-    // One batch for all order completions (was one update per order), then
-    // stock deduction + broadcast per order as before.
-    await store.commitWrites(completable.map((o) => ({
-      type: 'update', ref: store.ref('orders', o.id),
-      data: { status: 'completed', updated_at: store.nowISO() },
-    })));
-    for (const o of completable) {
-      await deductInventory(o.id, userId, o);
-      await broadcastOrder({ id: o.id });
-    }
-  }
-
-  // Bill status + coupon usage + customer loyalty updates in ONE batch.
-  const writes = [{
-    type: 'update', ref: store.ref('bills', bill.id),
-    data: { status: 'paid', closed_at: store.nowISO(), updated_at: store.nowISO() },
-  }];
-  if (bill.discount_code && !String(bill.discount_code).startsWith('MANUAL')) {
-    const c = await store.findOneWhere('coupons', 'code', bill.discount_code);
-    if (c) writes.push({ type: 'update', ref: store.ref('coupons', c.id), data: { used_count: Number(c.used_count || 0) + 1 } });
-  }
-
-  const settings = await getSettings();
-  const customerIds = [...new Set(orders.map((o) => o.customer_id).filter(Boolean))];
-  const points = Math.round(Number(bill.total) * Number(settings.loyalty_percent || 0) / 100);
-  const custDocs = await store.getMany('customers', customerIds);
-  for (const cust of custDocs) {
-    writes.push({
-      type: 'update', ref: store.ref('customers', cust.id),
-      data: {
-        loyalty_points: Number(cust.loyalty_points || 0) + points,
-        total_orders: Number(cust.total_orders || 0) + 1,
-        total_spent: money(Number(cust.total_spent || 0) + Number(bill.total)),
-        last_order_at: store.nowISO(),
-      },
-    });
-  }
-  await store.commitWrites(writes);
-
-  if (bill.session_id) await closeSession(bill.session_id);
-  if (bill.table_id) await refreshTableStatus(bill.table_id);
-}
-
-/** POST /api/bills/:id/refund — refund a payment (manager+ authorization). */
+/** POST /api/bills/:id/refund — refund a payment (manager+ authorization).
+ *  Transactional: refundable-amount check, refund record, payment status,
+ *  and bill recompute commit atomically (two concurrent refunds of the same
+ *  payment can no longer both succeed against the same refundable balance). */
 router.post('/:id/refund', requireAuth, requireRole('manager', 'owner'), ah(async (req, res) => {
-  const bill = await store.getById('bills', req.params.id);
-  if (!bill) return res.status(404).json({ error: 'Bill not found' });
+  const pre = await store.getById('bills', req.params.id);
+  if (!pre) return res.status(404).json({ error: 'Bill not found' });
   const { payment_id, amount, reason } = req.body || {};
-  const payment = await store.getById('payments', Number(payment_id));
-  if (!payment || Number(payment.bill_id) !== Number(bill.id) || payment.status === 'refunded') {
-    return res.status(404).json({ error: 'Payment not found or already refunded' });
-  }
-  const refunds = await store.findWhere('refunds', 'payment_id', Number(payment.id));
-  const alreadyRefunded = refunds.reduce((s, r) => s + Number(r.amount), 0);
-  const refundable = money(Number(payment.amount) - alreadyRefunded);
-  let refundAmount = amount === undefined || amount === null ? refundable : Number(amount);
-  if (!Number.isFinite(refundAmount) || refundAmount <= 0) return res.status(400).json({ error: 'Enter a valid refund amount' });
-  refundAmount = money(Math.min(refundAmount, refundable));
-  if (!reason || !String(reason).trim()) return res.status(400).json({ error: 'A refund reason is required' });
   const cur = await CUR();
+  await getSettings();
+  let refundAmountFinal = 0;
+  try {
+    await store.db.runTransaction(async (tx) => {
+      const now = store.nowISO();
+      const billRef = store.ref('bills', pre.id);
+      // ---- read phase ----
+      const billSnap = await tx.get(billRef);
+      if (!billSnap.exists) throw httpError(404, 'Bill not found');
+      const bill = store.parseSnap(billSnap);
+      const paySnap = await tx.get(store.ref('payments', Number(payment_id)));
+      if (!paySnap.exists) throw httpError(404, 'Payment not found or already refunded');
+      const payment = store.parseSnap(paySnap);
+      if (Number(payment.bill_id) !== Number(bill.id) || payment.status === 'refunded') {
+        throw httpError(404, 'Payment not found or already refunded');
+      }
+      const ctx = await txLoadBillContext(tx, bill);
+      const counterRef = store.ref('counters', 'id_refunds');
+      const counterSnap = await tx.get(counterRef);
 
-  await store.add('refunds', {
-    payment_id: payment.id, bill_id: bill.id, amount: refundAmount,
-    reason: String(reason).slice(0, 300), authorized_by: req.user.id,
-    created_at: store.nowISO(),
-  });
-  if (refundable - refundAmount <= 0.009) {
-    await store.update('payments', payment.id, { status: 'refunded' }, { readBack: false });
+      const alreadyRefunded = ctx.refunds
+        .filter((r) => Number(r.payment_id) === Number(payment.id))
+        .reduce((s, r) => s + Number(r.amount), 0);
+      const refundable = money(Number(payment.amount) - alreadyRefunded);
+      let refundAmount = amount === undefined || amount === null ? refundable : Number(amount);
+      if (!Number.isFinite(refundAmount) || refundAmount <= 0) throw httpError(400, 'Enter a valid refund amount');
+      refundAmount = money(Math.min(refundAmount, refundable));
+      refundAmountFinal = refundAmount;
+      if (!reason || !String(reason).trim()) throw httpError(400, 'A refund reason is required');
+
+      const refundId = (counterSnap.exists ? Number(counterSnap.data().value || 0) : 0) + 1;
+      const refundDoc = {
+        id: refundId, payment_id: payment.id, bill_id: bill.id, amount: refundAmount,
+        reason: String(reason).slice(0, 300), authorized_by: req.user.id,
+        created_at: now,
+      };
+      const fullyRefunded = refundable - refundAmount <= 0.009;
+      const newPayments = ctx.payments.map((p) => (Number(p.id) === Number(payment.id) && fullyRefunded ? { ...p, status: 'refunded' } : p));
+      const computed = computeBillTotals({ bill, ...ctx, payments: newPayments, refunds: [...ctx.refunds, refundDoc] });
+
+      // ---- write phase ----
+      tx.create(store.ref('refunds', refundId), refundDoc);
+      tx.set(counterRef, { name: 'id_refunds', value: refundId });
+      if (fullyRefunded) tx.update(store.ref('payments', payment.id), { status: 'refunded' });
+      tx.update(billRef, computedBillPatch(computed, now));
+    });
+  } catch (e) {
+    return sendHttpError(res, e);
   }
-  await recomputeBill(bill.id);
-  await audit(req, 'refund', `${cur}${refundAmount} on ${bill.bill_number}: ${reason}`);
-  await notify('refund', `Refund on ${bill.bill_number}`, `${cur}${refundAmount.toFixed(2)} · ${reason}`, { bill_id: bill.id });
-  res.json(await billFull(bill.id));
+  await audit(req, 'refund', `${cur}${refundAmountFinal} on ${pre.bill_number}: ${reason}`);
+  await notify('refund', `Refund on ${pre.bill_number}`, `${cur}${refundAmountFinal.toFixed(2)} · ${reason}`, { bill_id: pre.id });
+  res.json(await billFull(pre.id));
 }));
 
-/** POST /api/bills/:id/void — void an unpaid bill (manager+). */
+/** POST /api/bills/:id/void — void an unpaid bill (manager+). Transactional:
+ *  the paid/has-payments checks run on fresh in-transaction totals. */
 router.post('/:id/void', requireAuth, requireRole('manager', 'owner'), ah(async (req, res) => {
-  const bill = await store.getById('bills', req.params.id);
-  if (!bill) return res.status(404).json({ error: 'Bill not found' });
-  if (bill.status === 'paid') return res.status(400).json({ error: 'Paid bills cannot be voided — issue a refund instead' });
-  if (Number(bill.paid) > 0) return res.status(400).json({ error: 'Bill has payments — refund them first' });
-  await store.update('bills', bill.id, { status: 'void', orderIds: [], updated_at: store.nowISO() }, { readBack: false });
-  await audit(req, 'bill_void', bill.bill_number);
+  let billNumber = null;
+  try {
+    await store.db.runTransaction(async (tx) => {
+      const billRef = store.ref('bills', req.params.id);
+      const snap = await tx.get(billRef);
+      if (!snap.exists) throw httpError(404, 'Bill not found');
+      const bill = store.parseSnap(snap);
+      billNumber = bill.bill_number;
+      if (bill.status === 'paid') throw httpError(400, 'Paid bills cannot be voided — issue a refund instead');
+      const ctx = await txLoadBillContext(tx, bill);
+      const computed = computeBillTotals({ bill, ...ctx });
+      if (computed.paid > 0) throw httpError(400, 'Bill has payments — refund them first');
+      tx.update(billRef, { status: 'void', orderIds: [], updated_at: store.nowISO() });
+    });
+  } catch (e) {
+    return sendHttpError(res, e);
+  }
+  await audit(req, 'bill_void', billNumber);
   res.json({ message: 'Bill voided — its orders are back on the table' });
 }));
 

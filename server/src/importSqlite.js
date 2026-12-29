@@ -141,6 +141,29 @@ async function main() {
     const maxItem = data.orders.reduce((m, o) => Math.max(m, ...(o.items || []).map((i) => Number(i.id) || 0), 0), 0);
     if (maxItem > 0) await store.setEntityCounter('order_items', maxItem);
   }
+  // Backfill uniqueness claims for imported documents, so the atomic
+  // create paths (insertUnique) enforce email/phone/code/slug/table/token
+  // uniqueness from the first write after migration. (Without claims the
+  // legacy pre-check still blocks duplicates of imported values, but not
+  // races between two brand-new creates.)
+  const UNIQUE_FIELDS = {
+    users: ['email'], customers: ['phone'], coupons: ['code'],
+    categories: ['slug'], tables: ['table_number', 'token'],
+  };
+  for (const [name, fields] of Object.entries(UNIQUE_FIELDS)) {
+    const writes = [];
+    for (const r of data[name] || []) {
+      for (const f of fields) {
+        if (r[f] === null || r[f] === undefined || r[f] === '') continue;
+        writes.push({
+          type: 'set',
+          ref: store.ref('unique_keys', store.uniqueRefId(name, f, r[f])),
+          data: { collection: name, field: f, value: String(r[f]), entity_id: r.id, created_at: store.nowISO() },
+        });
+      }
+    }
+    if (writes.length) await store.commitWrites(writes);
+  }
   for (const c of counters) {
     if (c.name === 'order' || c.name === 'bill') await store.setNumberCounter(c.name, Number(c.value) || 0);
   }

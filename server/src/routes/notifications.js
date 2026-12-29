@@ -12,10 +12,12 @@ const ah = store.ah;
 /** GET /api/notifications?unread=1&limit= */
 router.get('/', requireAuth, ah(async (req, res) => {
   const { unread, limit } = req.query;
+  const lim = Math.min(300, Number(limit) || 100);
+  // Bounded newest-first query (was: download every notification ever).
   let rows = unread === '1'
     ? await store.findWhere('notifications', 'is_read', 0)
-    : await store.list('notifications');
-  rows = rows.sort((a, b) => Number(b.id) - Number(a.id)).slice(0, Math.min(300, Number(limit) || 100));
+    : await store.queryRange('notifications', null, null, null, { orderByField: 'id', orderDirection: 'desc', limit: lim });
+  rows = rows.sort((a, b) => Number(b.id) - Number(a.id)).slice(0, lim);
   res.json({ notifications: rows, unread: await unreadCount() });
 }));
 

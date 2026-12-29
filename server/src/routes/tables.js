@@ -37,9 +37,17 @@ async function tableFull(t) {
     }));
     if (openOrders.length) {
       const sessionOrderIds = new Set(openOrders.map((o) => Number(o.id)));
-      const bills = await store.list('bills');
-      const found = bills.find((b) => ['open', 'partially_paid'].includes(b.status)
+      // Targeted: this session's bills (was: list every bill ever).
+      let bills = await store.findWhere('bills', 'session_id', Number(session.id));
+      let found = bills.find((b) => ['open', 'partially_paid'].includes(b.status)
         && (b.orderIds || []).some((oid) => sessionOrderIds.has(Number(oid))));
+      if (!found) {
+        for (const oid of sessionOrderIds) {
+          const bs = await store.findArrayContains('bills', 'orderIds', oid);
+          found = bs.find((b) => ['open', 'partially_paid'].includes(b.status));
+          if (found) break;
+        }
+      }
       if (found) openBill = {
         id: found.id, bill_number: found.bill_number, total: found.total, due: found.due, status: found.status,
       };
@@ -62,16 +70,17 @@ router.get('/', requireAuth, ah(async (_req, res) => {
 /** POST /api/tables/free-all — close open sessions and mark every table available. */
 router.post('/free-all', requireAuth, requireRole(...MANAGER, 'cashier'), ah(async (req, res) => {
   const force = !!(req.body && req.body.force);
-  const [allTables, sessions, orders, bills] = await Promise.all([
+  // Targeted reads (was: all sessions + all orders + all bills): only open
+  // sessions, only open bills, and per-session orders.
+  const [allTables, sessions, bills] = await Promise.all([
     store.list('tables'),
-    store.list('table_sessions'),
-    store.list('orders'),
-    store.list('bills'),
+    store.findWhere('table_sessions', 'status', 'open'),
+    store.findWhereIn('bills', 'status', ['open', 'partially_paid']),
   ]);
   const tables = allTables.sort(tableSort);
 
   const openByTable = new Map();
-  for (const s of sessions.filter((x) => x.status === 'open')) {
+  for (const s of sessions) {
     const key = Number(s.table_id);
     if (!openByTable.has(key)) openByTable.set(key, []);
     openByTable.get(key).push(s);
@@ -82,10 +91,9 @@ router.post('/free-all', requireAuth, requireRole(...MANAGER, 'cashier'), ah(asy
     for (const t of tables) {
       const open = openByTable.get(Number(t.id)) || [];
       for (const session of open) {
-        const sessionOrders = orders.filter((o) => Number(o.session_id) === Number(session.id));
+        const sessionOrders = await store.findWhere('orders', 'session_id', Number(session.id));
         const orderIds = new Set(sessionOrders.map((o) => Number(o.id)));
-        const hasOpenBill = bills.some((b) => ['open', 'partially_paid'].includes(b.status)
-          && (b.orderIds || []).some((oid) => orderIds.has(Number(oid))));
+        const hasOpenBill = bills.some((b) => (b.orderIds || []).some((oid) => orderIds.has(Number(oid))));
         const hasActiveOrder = sessionOrders.some((o) => !['completed', 'cancelled'].includes(o.status));
         if (hasOpenBill || hasActiveOrder) blockers.push(String(t.table_number));
       }
@@ -99,12 +107,23 @@ router.post('/free-all', requireAuth, requireRole(...MANAGER, 'cashier'), ah(asy
 
   const now = store.nowISO();
   const writes = [];
+  // Release the one-open-session claim for every session being closed
+  // (only where the claim actually points at that session).
+  const claimIds = sessions.map((s) => store.uniqueRefId('table_sessions', 'table_id', s.table_id));
+  const claimByTable = new Map();
+  for (const c of await store.getMany('unique_keys', claimIds)) {
+    claimByTable.set(String(c.value), c);
+  }
   let closedSessions = 0;
   let freedTables = 0;
   for (const t of tables) {
     const open = openByTable.get(Number(t.id)) || [];
     for (const session of open) {
       writes.push({ type: 'update', ref: store.ref('table_sessions', session.id), data: { status: 'closed', closed_at: now } });
+      const claim = claimByTable.get(String(session.table_id));
+      if (claim && Number(claim.entity_id) === Number(session.id)) {
+        writes.push({ type: 'delete', ref: store.uniqueRef('table_sessions', 'table_id', session.table_id) });
+      }
       closedSessions += 1;
     }
     if (t.status !== 'available') {
@@ -130,18 +149,26 @@ router.post('/', requireAuth, requireRole(...MANAGER), ah(async (req, res) => {
   const num = String(table_number || '').trim();
   if (!num) return res.status(400).json({ error: 'Table number is required' });
   if (num.length > 20) return res.status(400).json({ error: 'Table number must be 20 characters or fewer' });
-  const clash = await store.findOneWhere('tables', 'table_number', num);
-  if (clash) return res.status(409).json({ error: `Table "${num}" already exists` });
-  const table = await store.add('tables', {
-    table_number: num,
-    seats: Math.max(1, Number(seats) || 4),
-    area: area || 'Indoor',
-    branch_id: branch_id ? Number(branch_id) : null,
-    is_active: is_active === false ? 0 : 1,
-    status: 'available',
-    token: newToken(),
-    created_at: store.nowISO(),
-  });
+  // Atomic claims on table_number and the secret token (was check-then-add).
+  const token = newToken();
+  let table;
+  try {
+    table = await store.insertUnique('tables', {
+      table_number: num,
+      seats: Math.max(1, Number(seats) || 4),
+      area: area || 'Indoor',
+      branch_id: branch_id ? Number(branch_id) : null,
+      is_active: is_active === false ? 0 : 1,
+      status: 'available',
+      token,
+      created_at: store.nowISO(),
+    }, [{ field: 'table_number', value: num }, { field: 'token', value: token }]);
+  } catch (e) {
+    if (store.isDuplicateError(e) && e.field === 'table_number') {
+      return res.status(409).json({ error: `Table "${num}" already exists` });
+    }
+    throw e;
+  }
   await audit(req, 'table_create', num);
   res.status(201).json(await tableFull(table));
 }));
@@ -152,15 +179,18 @@ router.put('/:id', requireAuth, requireRole(...MANAGER), ah(async (req, res) => 
   if (!t) return res.status(404).json({ error: 'Table not found' });
   const { table_number, seats, area, is_active, branch_id } = req.body || {};
   const num = table_number !== undefined ? String(table_number).trim() : t.table_number;
-  const clash = await store.findOneWhere('tables', 'table_number', num);
-  if (clash && Number(clash.id) !== Number(t.id)) return res.status(409).json({ error: 'Table number already exists' });
-  await store.update('tables', t.id, {
-    table_number: num,
-    seats: seats !== undefined ? Math.max(1, Number(seats) || 1) : t.seats,
-    area: area !== undefined ? (area || 'Indoor') : t.area,
-    is_active: is_active !== undefined ? (is_active ? 1 : 0) : t.is_active,
-    branch_id: branch_id !== undefined ? (branch_id ? Number(branch_id) : null) : t.branch_id,
-  }, { readBack: false });
+  try {
+    await store.updateWithUniques('tables', t.id, {
+      table_number: num,
+      seats: seats !== undefined ? Math.max(1, Number(seats) || 1) : t.seats,
+      area: area !== undefined ? (area || 'Indoor') : t.area,
+      is_active: is_active !== undefined ? (is_active ? 1 : 0) : t.is_active,
+      branch_id: branch_id !== undefined ? (branch_id ? Number(branch_id) : null) : t.branch_id,
+    }, [{ field: 'table_number', oldValue: t.table_number, newValue: num }]);
+  } catch (e) {
+    if (store.isDuplicateError(e)) return res.status(409).json({ error: 'Table number already exists' });
+    throw e;
+  }
   await audit(req, 'table_update', table_number || t.table_number);
   res.json(await tableFull(await store.getById('tables', t.id)));
 }));
@@ -177,6 +207,10 @@ router.delete('/:id', requireAuth, requireRole(...MANAGER), ah(async (req, res) 
     await audit(req, 'table_deactivate', t.table_number);
     return res.json({ message: `Table ${t.table_number} deactivated (order history preserved)` });
   }
+  await store.releaseUniques('tables', t.id, [
+    { field: 'table_number', value: t.table_number },
+    { field: 'token', value: t.token },
+  ]);
   await store.remove('tables', t.id);
   await audit(req, 'table_delete', t.table_number);
   res.json({ message: `Table ${t.table_number} deleted` });
@@ -186,7 +220,9 @@ router.delete('/:id', requireAuth, requireRole(...MANAGER), ah(async (req, res) 
 router.post('/:id/regenerate', requireAuth, requireRole(...MANAGER), ah(async (req, res) => {
   const t = await store.getById('tables', req.params.id);
   if (!t) return res.status(404).json({ error: 'Table not found' });
-  const updated = await store.update('tables', t.id, { token: newToken() });
+  const token = newToken();
+  const updated = await store.updateWithUniques('tables', t.id, { token },
+    [{ field: 'token', oldValue: t.token, newValue: token }]);
   await audit(req, 'table_qr_regenerate', t.table_number);
   res.json({ message: 'New QR code generated — the old QR code no longer works', table: await tableFull(updated), url: menuUrl(req, updated.token) });
 }));
@@ -299,17 +335,25 @@ router.get('/:id/orders', requireAuth, ah(async (req, res) => {
     const rows = await store.findWhere('orders', 'session_id', Number(session.id));
     current = rows.sort((a, b) => Number(a.id) - Number(b.id));
   }
-  const bills = await store.list('bills');
+  // Bills for this table only (was: list every bill ever); fall back to a
+  // targeted array-contains lookup for the shown orders missing one.
   const billForOrder = new Map();
-  for (const b of bills) for (const oid of b.orderIds || []) billForOrder.set(Number(oid), b);
-  const history = (await store.findWhere('orders', 'table_id', Number(t.id)))
+  for (const b of await store.findWhere('bills', 'table_id', Number(t.id))) {
+    for (const oid of b.orderIds || []) billForOrder.set(Number(oid), b);
+  }
+  const historyRaw = (await store.findWhere('orders', 'table_id', Number(t.id)))
     .filter((o) => o.session_id == null || Number(o.session_id) !== Number(session ? session.id : -1))
     .sort((a, b) => Number(b.id) - Number(a.id))
-    .slice(0, 25)
-    .map((o) => {
-      const b = billForOrder.get(Number(o.id));
-      return { ...o, bill_number: b ? b.bill_number : null, bill_status: b ? b.status : null };
-    });
+    .slice(0, 25);
+  const history = [];
+  for (const o of historyRaw) {
+    let b = billForOrder.get(Number(o.id));
+    if (!b) {
+      const bs = await store.findArrayContains('bills', 'orderIds', Number(o.id));
+      b = bs.length ? bs[bs.length - 1] : null;
+    }
+    history.push({ ...o, bill_number: b ? b.bill_number : null, bill_status: b ? b.status : null });
+  }
   res.json({ table: await tableFull(t), current, history });
 }));
 
@@ -321,9 +365,16 @@ router.post('/:id/reset', requireAuth, requireRole(...MANAGER, 'cashier'), ah(as
   if (!session) return res.status(400).json({ error: 'This table has no open session' });
   const sessionOrders = await store.findWhere('orders', 'session_id', Number(session.id));
   const sessionOrderIds = new Set(sessionOrders.map((o) => Number(o.id)));
-  const bills = await store.list('bills');
-  const openBill = bills.find((b) => ['open', 'partially_paid'].includes(b.status)
-    && (b.orderIds || []).some((oid) => sessionOrderIds.has(Number(oid))));
+  let openBill = (await store.findWhere('bills', 'session_id', Number(session.id)))
+    .find((b) => ['open', 'partially_paid'].includes(b.status)
+      && (b.orderIds || []).some((oid) => sessionOrderIds.has(Number(oid))));
+  if (!openBill) {
+    for (const oid of sessionOrderIds) {
+      const bs = await store.findArrayContains('bills', 'orderIds', oid);
+      openBill = bs.find((b) => ['open', 'partially_paid'].includes(b.status));
+      if (openBill) break;
+    }
+  }
   if (openBill) return res.status(400).json({ error: `Bill ${openBill.bill_number} is still open (due ₹${openBill.due}) — settle it first` });
   const activeOrders = sessionOrders.filter((o) => !['completed', 'cancelled'].includes(o.status)).length;
   if (activeOrders > 0 && !(req.body && req.body.force)) {
@@ -353,9 +404,21 @@ router.post('/:id/transfer', requireAuth, requireRole(...MANAGER, 'waiter'), ah(
   ];
   const sessionOrders = await store.findWhere('orders', 'session_id', Number(session.id));
   for (const o of sessionOrders) writes.push({ type: 'update', ref: store.ref('orders', o.id), data: { table_id: to.id } });
-  const bills = await store.list('bills');
-  for (const b of bills.filter((x) => Number(x.session_id) === Number(session.id) && ['open', 'partially_paid'].includes(x.status))) {
+  const bills = await store.findWhere('bills', 'session_id', Number(session.id));
+  for (const b of bills.filter((x) => ['open', 'partially_paid'].includes(x.status))) {
     writes.push({ type: 'update', ref: store.ref('bills', b.id), data: { table_id: to.id } });
+  }
+  // Move the one-open-session claim from the source table to the target.
+  const fromClaim = await store.getById('unique_keys', store.uniqueRefId('table_sessions', 'table_id', from.id));
+  if (fromClaim && Number(fromClaim.entity_id) === Number(session.id)) {
+    writes.push({ type: 'delete', ref: store.uniqueRef('table_sessions', 'table_id', from.id) });
+    writes.push({
+      type: 'set', ref: store.uniqueRef('table_sessions', 'table_id', to.id),
+      data: {
+        collection: 'table_sessions', field: 'table_id', value: String(to.id),
+        entity_id: session.id, created_at: store.nowISO(),
+      },
+    });
   }
   await store.commitWrites(writes);
 
@@ -386,7 +449,10 @@ router.patch('/:id/reserve', requireAuth, requireRole(...MANAGER, 'waiter'), ah(
 /** GET /api/tables/reservations?status= */
 router.get('/reservations', requireAuth, ah(async (req, res) => {
   const { status, date } = req.query;
-  let rows = await store.list('reservations');
+  let rows;
+  if (status && status !== 'all') rows = await store.findWhere('reservations', 'status', status);
+  else if (date) rows = await store.queryRange('reservations', 'reserved_for', date, store.addDaysToDateStr(date, 1));
+  else rows = await store.queryRange('reservations', null, null, null, { orderByField: 'reserved_for', orderDirection: 'desc', limit: 200 });
   if (status && status !== 'all') rows = rows.filter((r) => r.status === status);
   if (date) rows = rows.filter((r) => store.datePart(r.reserved_for) === date);
   const tables = await store.list('tables');

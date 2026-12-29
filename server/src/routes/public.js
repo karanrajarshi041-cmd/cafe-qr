@@ -4,7 +4,7 @@
  */
 const express = require('express');
 const store = require('../store');
-const { notify, broadcastOrder, getOpenSession, findOpenSession, refreshTableStatus, getSettings, happyHourActive, money, getIO } = require('../util');
+const { notify, broadcastOrder, getOpenSession, findOpenSession, refreshTableStatus, getSettings, happyHourActive, flagOn, money, getIO } = require('../util');
 
 const router = express.Router();
 const ah = store.ah;
@@ -70,7 +70,7 @@ router.get('/menu/:token', ah(async (req, res) => {
 
   const { categoriesAll, dishesAll } = await loadMenuBase();
   const catById = new Map(categoriesAll.map((c) => [Number(c.id), c]));
-  const nowTime = new Date().toTimeString().slice(0, 5); // local HH:MM, as before
+  const nowTime = store.timeHMInTz(new Date(), settings.timezone || store.CAFE_TIMEZONE); // cafe-local HH:MM
 
   const dishes = dishesAll
     .filter((d) => !d.deleted_at && d.availability_status !== 'hidden')
@@ -97,9 +97,9 @@ router.get('/menu/:token', ah(async (req, res) => {
       name: settings.cafe_name, tagline: settings.tagline, logo: settings.logo,
       address: settings.address, phone: settings.phone, primary_color: settings.primary_color,
       accent_color: settings.accent_color, currency: settings.currency,
-      gst_enabled: !!settings.gst_enabled, gst_percent: settings.gst_percent,
-      service_charge_enabled: !!settings.service_charge_enabled, service_charge_percent: settings.service_charge_percent,
-      whatsapp_enabled: !!settings.whatsapp_enabled, whatsapp_number: settings.whatsapp_number,
+      gst_enabled: flagOn(settings.gst_enabled), gst_percent: settings.gst_percent,
+      service_charge_enabled: flagOn(settings.service_charge_enabled), service_charge_percent: settings.service_charge_percent,
+      whatsapp_enabled: flagOn(settings.whatsapp_enabled), whatsapp_number: settings.whatsapp_number,
     },
     happy_hour: { active: hh, percent: happyHourPercent, start: settings.happy_hour_start, end: settings.happy_hour_end },
     categories,
@@ -122,7 +122,7 @@ router.post('/orders', ah(async (req, res) => {
   const settings = await getSettings();
   const hh = happyHourActive(settings);
   const happyHourPercent = hh ? Number(settings.happy_hour_percent) || 0 : 0;
-  const nowTime = new Date().toTimeString().slice(0, 5);
+  const nowTime = store.timeHMInTz(new Date(), settings.timezone || store.CAFE_TIMEZONE);
 
   // Fetch each distinct dish once per cart instead of doing one Firestore
   // round trip per cart line. Validation order and response shape stay the same.
@@ -155,7 +155,12 @@ router.post('/orders', ah(async (req, res) => {
       const name = typeof a === 'string' ? a : a && a.name;
       if (!name) continue;
       const known = dishAddons.find((x) => x.name === name);
-      const price = known ? Number(known.price) : Number(a.price) || 0;
+      // Price integrity: only add-ons defined on the dish are charged, at
+      // the dish's own price. Unknown add-ons are ignored — trusting the
+      // client-supplied price let a customer invent negative-priced add-ons
+      // and push their bill down (even below zero).
+      if (!known) continue;
+      const price = Math.max(0, Number(known.price) || 0);
       cleanAddons.push({ name, price });
       addonTotal += price;
     }
@@ -177,8 +182,8 @@ router.post('/orders', ah(async (req, res) => {
   let discount = 0;
   if (happyHourPercent > 0) discount = money(subtotal * happyHourPercent / 100);
   const taxable = money(subtotal - discount);
-  const tax = settings.gst_enabled ? money(taxable * Number(settings.gst_percent) / 100) : 0;
-  const service_charge = settings.service_charge_enabled ? money(taxable * Number(settings.service_charge_percent) / 100) : 0;
+  const tax = flagOn(settings.gst_enabled) ? money(taxable * Number(settings.gst_percent) / 100) : 0;
+  const service_charge = flagOn(settings.service_charge_enabled) ? money(taxable * Number(settings.service_charge_percent) / 100) : 0;
   const total = money(taxable + tax + service_charge);
 
   // Upsert optional customer profile
@@ -187,12 +192,19 @@ router.post('/orders', ah(async (req, res) => {
   if (phone && phone.length === 10) {
     let c = await store.findOneWhere('customers', 'phone', phone);
     if (!c) {
-      c = await store.add('customers', {
-        name: customer.name ? String(customer.name).slice(0, 80) : null,
-        phone, email: null,
-        loyalty_points: 0, total_orders: 0, total_spent: 0,
-        created_at: store.nowISO(), last_order_at: null,
-      });
+      try {
+        c = await store.insertUnique('customers', {
+          name: customer.name ? String(customer.name).slice(0, 80) : null,
+          phone, email: null,
+          loyalty_points: 0, total_orders: 0, total_spent: 0,
+          created_at: store.nowISO(), last_order_at: null,
+        }, [{ field: 'phone', value: phone }]);
+      } catch (e) {
+        if (!store.isDuplicateError(e)) throw e;
+        // Concurrent first order from the same phone created the profile.
+        c = await store.findOneWhere('customers', 'phone', phone);
+        if (!c) throw e;
+      }
     } else if (customer && customer.name && !c.name) {
       c = await store.update('customers', c.id, { name: String(customer.name).slice(0, 80) });
     }
@@ -200,6 +212,9 @@ router.post('/orders', ah(async (req, res) => {
   }
 
   const session = await getOpenSession(table.id);
+  // Whitelist the order type (was stored unchecked — the old SQL schema had
+  // a CHECK constraint; anything else silently corrupted type filters).
+  const orderType = ['dine_in', 'takeaway', 'delivery'].includes(type) ? type : 'dine_in';
   const orderNumber = await store.nextNumber('order', 'ORD');
   const firstItemId = await store.reserveIds('order_items', resolved.length);
 
@@ -208,7 +223,7 @@ router.post('/orders', ah(async (req, res) => {
     table_id: table.id,
     session_id: session.id,
     branch_id: null,
-    type,
+    type: orderType,
     status: 'new',
     customer_id: customerId,
     customer_name: customer && customer.name ? String(customer.name).slice(0, 80) : null,

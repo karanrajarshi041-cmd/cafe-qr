@@ -442,6 +442,11 @@ async function resetDemoData() {
   for (const name of ['refunds', 'payments', 'bills', 'feedback', 'orders', 'customers', 'notifications', 'table_sessions']) {
     await store.deleteAll(name);
   }
+  // Clear all uniqueness claims on this explicit wipe. Surviving documents
+  // (users, coupons, tables, categories) stay protected by insertUnique's
+  // legacy pre-check against the documents themselves, and fresh claims
+  // are created on the next write of each value.
+  try { await store.deleteAll('unique_keys'); } catch (_) { /* best effort */ }
   try { await store.setNumberCounter('order', 0); } catch (_) {}
   try { await store.setNumberCounter('bill', 0); } catch (_) {}
   for (const t of sortedTables) {
