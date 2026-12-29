@@ -6,7 +6,8 @@ import {
 } from 'lucide-react';
 import { api, inr, inr0, fmtTime } from '../../api';
 import { useRealtime } from '../../store';
-import { Card, Stat, Spinner, EmptyState, Badge, StatusBadge, VegMark, PageHeader } from '../../components/ui';
+import { Card, Stat, EmptyState, Badge, StatusBadge, VegMark, PageHeader, Skeleton } from '../../components/ui';
+import { SkeletonHandoff } from '../../components/motion';
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
 
 const toneMap = { cafe: 'cafe', green: 'green', gold: 'gold', blue: 'blue', red: 'red', purple: 'purple' };
@@ -22,9 +23,26 @@ export default function Dashboard() {
   useEffect(() => { load(); }, [load, events]);
 
   if (err) return <EmptyState icon={AlertTriangle} title="Failed to load dashboard" message={err} action={<button onClick={load} className="text-gold underline">Retry</button>} />;
-  if (!data) return <Spinner full label="Loading dashboard…" />;
 
-  const d = data;
+  return (
+    <SkeletonHandoff
+      loading={!data}
+      skeleton={
+        <div className="space-y-4">
+          <Skeleton className="h-8 w-64" />
+          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+            {Array.from({ length: 6 }).map((_, i) => <Skeleton key={i} className="h-24" />)}
+          </div>
+          <Skeleton className="h-64 w-full" />
+        </div>
+      }
+    >
+      {data ? <DashboardContent data={data} /> : null}
+    </SkeletonHandoff>
+  );
+}
+
+function DashboardContent({ data: d }) {
   return (
     <div className="animate-fade-in">
       <PageHeader title={`Good ${new Date().getHours() < 12 ? 'morning' : new Date().getHours() < 17 ? 'afternoon' : 'evening'}`} subtitle={`Live overview · ${new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}`}

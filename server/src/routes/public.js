@@ -124,10 +124,16 @@ router.post('/orders', ah(async (req, res) => {
   const happyHourPercent = hh ? Number(settings.happy_hour_percent) || 0 : 0;
   const nowTime = new Date().toTimeString().slice(0, 5);
 
+  // Fetch each distinct dish once per cart instead of doing one Firestore
+  // round trip per cart line. Validation order and response shape stay the same.
+  const dishIds = [...new Set(items.map((line) => Number(line.dish_id)).filter(Number.isFinite))];
+  const dishDocs = await store.getMany('dishes', dishIds);
+  const dishById = new Map(dishDocs.map((dish) => [Number(dish.id), dish]));
+
   const resolved = [];
   let subtotal = 0;
   for (const line of items) {
-    const dish = await store.getById('dishes', Number(line.dish_id));
+    const dish = dishById.get(Number(line.dish_id));
     if (!dish || dish.deleted_at) return res.status(400).json({ error: 'An item in your cart is no longer available' });
     if (dish.availability_status === 'hidden') return res.status(400).json({ error: `"${dish.dish_name}" is not on the menu` });
     if (dish.availability_status !== 'available') {

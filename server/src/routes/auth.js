@@ -68,8 +68,8 @@ router.post('/login', ah(async (req, res) => {
 
 /** POST /api/auth/register — open only for the very first account (becomes super_admin). */
 router.post('/register', ah(async (req, res) => {
-  const users = await store.list('users');
-  if (users.length > 0) return res.status(403).json({ error: 'Registration is disabled. Ask an administrator to create your account.' });
+  const userCount = await store.countCollection('users');
+  if (userCount > 0) return res.status(403).json({ error: 'Registration is disabled. Ask an administrator to create your account.' });
   const { name, email, password } = req.body || {};
   if (!name || !email || !password) return res.status(400).json({ error: 'Name, email and password are required' });
   if (String(password).length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters' });
@@ -100,7 +100,7 @@ router.post('/change-password', requireAuth, ah(async (req, res) => {
   if (String(new_password).length < 6) return res.status(400).json({ error: 'New password must be at least 6 characters' });
   const user = await store.getById('users', req.user.id);
   if (!user || !verifyPassword(current_password, user.password_hash)) return res.status(401).json({ error: 'Current password is incorrect' });
-  await store.update('users', user.id, { password_hash: hashPassword(new_password) });
+  await store.update('users', user.id, { password_hash: hashPassword(new_password) }, { readBack: false });
   invalidateUserCache(user.id);
   await audit(req, 'change_password', 'Password changed');
   res.json({ message: 'Password updated successfully' });

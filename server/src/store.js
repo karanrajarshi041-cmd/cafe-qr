@@ -171,11 +171,13 @@ async function add(collection, data) {
   return doc;
 }
 
-async function update(collection, id, patch) {
+async function update(collection, id, patch, { readBack = true } = {}) {
   const cleaned = clean(patch);
-  if (!Object.keys(cleaned).length) return getById(collection, id);
+  if (!Object.keys(cleaned).length) return readBack ? getById(collection, id) : null;
   await ref(collection, id).update(cleaned);
-  return getById(collection, id);
+  // Most mutation routes either return the document or fetch it again for a
+  // response. Opt out of the extra read when the caller only needs the write.
+  return readBack ? getById(collection, id) : null;
 }
 
 async function remove(collection, id) {
@@ -253,7 +255,13 @@ async function queryRange(collection, field, gteValue = null, ltValue = null, op
 /** Count docs where field == value via a count aggregation (billed ~1 read/1000 docs). */
 async function countWhere(collection, field, value) {
   const snap = await col(collection).where(field, '==', value).count().get();
-  return snap.data().count;
+  return Number(snap.data().count || 0);
+}
+
+/** Count an entire collection without downloading its documents. */
+async function countCollection(collection) {
+  const snap = await col(collection).count().get();
+  return Number(snap.data().count || 0);
 }
 
 /** Fetch many docs by id in one round trip (still 1 billed read per doc found). */
@@ -347,7 +355,7 @@ module.exports = {
   clean, parseSnap, toNumericId, nowISO, todayISO, datePart, toDate, parseArray, parseObject,
   reserveIds, setEntityCounter, getEntityCounter, nextNumber, setNumberCounter, getNumberCounter,
   getById, setWithId, add, update, remove, list, findWhere, findOneWhere, findArrayContains,
-  findWhereIn, queryRange, countWhere, getMany,
+  findWhereIn, queryRange, countWhere, countCollection, getMany,
   deleteAll, commitWrites, sortByIdAsc,
   uploadBuffer, loadLogoBuffer, ah,
 };

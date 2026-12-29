@@ -24,8 +24,9 @@ async function notify(type, title, message, data = null) {
 }
 
 async function unreadCount() {
-  const rows = await store.findWhere('notifications', 'is_read', 0);
-  return rows.length;
+  // Counting in Firestore avoids downloading every unread notification just
+  // to return a number. This is called on socket connect and after writes.
+  return store.countWhere('notifications', 'is_read', 0);
 }
 
 /** Broadcast order state to staff dashboards and the table's live page. */
@@ -92,7 +93,7 @@ async function getOpenSession(tableId) {
 async function closeSession(sessionId) {
   const session = await store.getById('table_sessions', sessionId);
   if (!session) return;
-  await store.update('table_sessions', sessionId, { status: 'closed', closed_at: store.nowISO() });
+  await store.update('table_sessions', sessionId, { status: 'closed', closed_at: store.nowISO() }, { readBack: false });
   await refreshTableStatus(session.table_id);
 }
 

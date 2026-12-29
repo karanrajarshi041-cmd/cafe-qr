@@ -406,7 +406,7 @@ router.post('/:id/orders', requireAuth, requireRole(...BILLER_ROLES), ah(async (
     if (inOther) return res.status(400).json({ error: `Order #${o.order_number} is already on another open bill` });
     if (!orderIds.has(Number(o.id))) { orderIds.add(Number(o.id)); added++; }
   }
-  await store.update('bills', bill.id, { orderIds: [...orderIds], updated_at: store.nowISO() });
+  await store.update('bills', bill.id, { orderIds: [...orderIds], updated_at: store.nowISO() }, { readBack: false });
   await recomputeBill(bill.id);
   await audit(req, 'bill_merge', `${bill.bill_number} += ${added} order(s)`);
   res.json({ ...(await billFull(bill.id)), message: `${added} order(s) merged` });
@@ -420,7 +420,7 @@ router.post('/:id/discount', requireAuth, requireRole(...BILLER_ROLES), ah(async
   const { code, percent, amount, clear } = req.body || {};
 
   if (clear) {
-    await store.update('bills', bill.id, { discount_code: null });
+    await store.update('bills', bill.id, { discount_code: null }, { readBack: false });
     await recomputeBill(bill.id);
     await audit(req, 'bill_discount_clear', bill.bill_number);
     return res.json(await billFull(bill.id));
@@ -443,7 +443,7 @@ router.post('/:id/discount', requireAuth, requireRole(...BILLER_ROLES), ah(async
     if (Number(c.used_count) >= Number(c.max_uses)) return res.status(400).json({ error: 'This coupon has reached its usage limit' });
     const subtotal = await billSubtotal();
     if (subtotal < Number(c.min_order)) return res.status(400).json({ error: `Minimum order of ${await CUR()}${c.min_order} required for this coupon` });
-    await store.update('bills', bill.id, { discount_code: c.code });
+    await store.update('bills', bill.id, { discount_code: c.code }, { readBack: false });
     await recomputeBill(bill.id);
     await audit(req, 'bill_coupon', `${bill.bill_number} ← ${c.code}`);
     return res.json(await billFull(bill.id));
@@ -462,7 +462,7 @@ router.post('/:id/discount', requireAuth, requireRole(...BILLER_ROLES), ah(async
       if (!Number.isFinite(a)) return res.status(400).json({ error: 'Enter a valid amount' });
       manualCode = `MANUAL ${await CUR()}${a}`;
     }
-    await store.update('bills', bill.id, { discount_code: manualCode, updated_at: store.nowISO() });
+    await store.update('bills', bill.id, { discount_code: manualCode, updated_at: store.nowISO() }, { readBack: false });
     await recomputeBill(bill.id);
     await audit(req, 'bill_manual_discount', `${bill.bill_number}: ${manualCode}`);
     return res.json(await billFull(bill.id));
@@ -477,7 +477,7 @@ router.post('/:id/split', requireAuth, requireRole(...BILLER_ROLES), ah(async (r
   if (!bill) return res.status(404).json({ error: 'Bill not found' });
   if (bill.status === 'paid') return res.status(400).json({ error: 'Bill is already fully paid' });
   const parts = Math.max(2, Math.min(12, Number(req.body.parts) || 2));
-  await store.update('bills', bill.id, { split_parts: parts, updated_at: store.nowISO() });
+  await store.update('bills', bill.id, { split_parts: parts, updated_at: store.nowISO() }, { readBack: false });
   const updated = await recomputeBill(bill.id);
   const perPart = money(updated.due / parts);
   await audit(req, 'bill_split', `${bill.bill_number} into ${parts} parts`);
@@ -603,7 +603,7 @@ router.post('/:id/refund', requireAuth, requireRole('manager', 'owner'), ah(asyn
     created_at: store.nowISO(),
   });
   if (refundable - refundAmount <= 0.009) {
-    await store.update('payments', payment.id, { status: 'refunded' });
+    await store.update('payments', payment.id, { status: 'refunded' }, { readBack: false });
   }
   await recomputeBill(bill.id);
   await audit(req, 'refund', `${cur}${refundAmount} on ${bill.bill_number}: ${reason}`);
@@ -617,7 +617,7 @@ router.post('/:id/void', requireAuth, requireRole('manager', 'owner'), ah(async 
   if (!bill) return res.status(404).json({ error: 'Bill not found' });
   if (bill.status === 'paid') return res.status(400).json({ error: 'Paid bills cannot be voided — issue a refund instead' });
   if (Number(bill.paid) > 0) return res.status(400).json({ error: 'Bill has payments — refund them first' });
-  await store.update('bills', bill.id, { status: 'void', orderIds: [], updated_at: store.nowISO() });
+  await store.update('bills', bill.id, { status: 'void', orderIds: [], updated_at: store.nowISO() }, { readBack: false });
   await audit(req, 'bill_void', bill.bill_number);
   res.json({ message: 'Bill voided — its orders are back on the table' });
 }));

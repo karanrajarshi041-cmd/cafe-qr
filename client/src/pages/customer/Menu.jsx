@@ -1,14 +1,15 @@
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import {
-  Search, ShoppingBag, Plus, Minus, X, Clock, Star, BellRing, Receipt,
+  ShoppingBag, Plus, Minus, X, Clock, Star, BellRing, Receipt,
   ChefHat, CheckCircle2, ArrowLeft, Trash2, Phone, MessageCircle, Languages,
-  PackageOpen, MapPin, Info, CircleDot, UtensilsCrossed, Send,
+  PackageOpen, MapPin, Info, CircleDot, Send,
 } from 'lucide-react';
 import { api, inr } from '../../api';
 import { getSocket } from '../../socket';
 import { useToast } from '../../store';
-import { cx, Badge, VegMark, Spinner, EmptyState, Modal } from '../../components/ui';
+import { cx, Badge, VegMark, EmptyState, Modal } from '../../components/ui';
+import { ExpandableSearch, DishSkeletonGrid, ProgressButton, Tilt, LiquidHeart } from '../../components/motion';
 
 /* ------------------------------- i18n ------------------------------- */
 const I18N = {
@@ -200,9 +201,12 @@ export default function CustomerMenu() {
   const activeCount = liveOrders.filter(o => !['completed', 'cancelled'].includes(o.status)).length;
 
   if (loading) return (
-    <div className="min-h-screen flex flex-col items-center justify-center gap-3 bg-cafe-50">
-      <div className="p-4 rounded-3xl bg-cafe-800 text-gold animate-bounce"><UtensilsCrossed size={30} /></div>
-      <p className="text-cafe-600 text-sm font-medium">{t('loading')}</p>
+    <div className="min-h-screen bg-cafe-50 pb-28">
+      <div className="max-w-3xl mx-auto px-4 pt-6">
+        <div className="skeleton-shimmer h-12 w-56 rounded-2xl mb-5" />
+        <p className="text-cafe-600 text-sm font-medium mb-4">{t('loading')}</p>
+        <DishSkeletonGrid count={4} />
+      </div>
     </div>
   );
   if (error) {
@@ -266,12 +270,12 @@ export default function CustomerMenu() {
       {/* ---------- Search + chips ---------- */}
       <div className="max-w-3xl mx-auto px-4 pt-4">
         <div className="flex gap-2">
-          <div className="relative flex-1">
-            <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-cafe-400" />
-            <input value={q} onChange={e => setQ(e.target.value)} placeholder={t('search')}
-              className="w-full pl-10 pr-9 py-3 rounded-2xl bg-white border border-cafe-200 text-sm focus:outline-none focus:ring-2 focus:ring-gold/60 shadow-sm" />
-            {q && <button onClick={() => setQ('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-cafe-400"><X size={15} /></button>}
-          </div>
+          <ExpandableSearch
+            value={q}
+            onChange={setQ}
+            placeholder={t('search')}
+            className="flex-1"
+          />
           <button onClick={() => setVegOnly(v => !v)}
             className={cx('px-3.5 rounded-2xl border-2 text-xs font-bold flex items-center gap-1.5 transition shadow-sm',
               vegOnly ? 'border-emerald-500 bg-emerald-50 text-emerald-700' : 'border-cafe-200 bg-white text-cafe-500')}>
@@ -301,8 +305,10 @@ export default function CustomerMenu() {
         ) : (
           <div className="grid sm:grid-cols-2 gap-3.5 pb-6">
             {dishes.map(d => (
-              <DishCard key={d.id} d={d} t={t} onOpen={() => setDetailDish(d)}
-                inCart={cart.filter(l => l.dish_id === d.id).reduce((s, l) => s + l.qty, 0)} />
+              <Tilt key={d.id} max={4} className="h-full">
+                <DishCard d={d} t={t} onOpen={() => setDetailDish(d)}
+                  inCart={cart.filter(l => l.dish_id === d.id).reduce((s, l) => s + l.qty, 0)} />
+              </Tilt>
             ))}
           </div>
         )}
@@ -399,10 +405,14 @@ export default function CustomerMenu() {
                 </div>
               </div>
 
-              <button onClick={placeOrder} disabled={placing}
-                className="w-full py-4 rounded-2xl bg-cafe-800 text-white font-bold shadow-lg active:scale-[0.98] transition disabled:opacity-60 flex items-center justify-center gap-2">
-                <Send size={17} />{placing ? t('ordering') : `${t('placeOrder')} · ${inr(grand)}`}
-              </button>
+              <ProgressButton
+                loading={placing}
+                onClick={placeOrder}
+                icon={Send}
+                className="w-full py-4 rounded-2xl bg-cafe-800 text-white font-bold shadow-lg"
+              >
+                {placing ? t('ordering') : `${t('placeOrder')} · ${inr(grand)}`}
+              </ProgressButton>
             </div>
           )}
         </Sheet>
@@ -440,12 +450,13 @@ const Chip = ({ active, onClick, children }) => (
 );
 
 function DishCard({ d, t, onOpen, inCart }) {
+  const [liked, setLiked] = useState(false);
   const soldOut = d.availability_status === 'sold_out';
   const tempOff = d.availability_status === 'temporarily_unavailable';
   const blocked = soldOut || tempOff;
   return (
     <div onClick={onOpen}
-      className={cx('bg-white rounded-2xl overflow-hidden shadow-card border border-cafe-100 flex flex-col cursor-pointer hover:shadow-pop hover:-translate-y-0.5 transition-all group', blocked && 'opacity-70')}>
+      className={cx('bg-white rounded-2xl overflow-hidden shadow-card border border-cafe-100 flex flex-col h-full cursor-pointer hover:shadow-pop hover:-translate-y-0.5 transition-all group', blocked && 'opacity-70')}>
       <div className="relative h-36 bg-cafe-100 overflow-hidden">
         {d.dish_image ? <img src={d.dish_image} alt={d.dish_name} loading="lazy" className="h-full w-full object-cover group-hover:scale-105 transition duration-500" />
           : <div className="h-full flex items-center justify-center text-4xl">🍽</div>}
@@ -470,7 +481,10 @@ function DishCard({ d, t, onOpen, inCart }) {
           <p className="font-bold text-sm leading-snug flex items-center gap-1.5">
             <VegMark type={d.food_type} size={12} />{d.dish_name}
           </p>
-          {d.rating && <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded flex items-center gap-0.5 shrink-0"><Star size={9} className="fill-emerald-700" />{d.rating}</span>}
+          <div className="flex items-center gap-1 shrink-0">
+            {d.rating && <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded flex items-center gap-0.5"><Star size={9} className="fill-emerald-700" />{d.rating}</span>}
+            <LiquidHeart active={liked} onToggle={() => setLiked(v => !v)} size={18} />
+          </div>
         </div>
         <p className="text-xs text-cafe-500 mt-1 line-clamp-2 leading-relaxed">{d.description}</p>
         <div className="flex items-center justify-between mt-2.5 pt-2 border-t border-cafe-50">

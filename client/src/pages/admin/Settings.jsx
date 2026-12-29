@@ -7,8 +7,9 @@ import { api, download } from '../../api';
 import { useToast, useConfirm } from '../../store';
 import {
   Button, Card, Input, Field, Modal, Badge, EmptyState, Spinner, PageHeader,
-  Tabs, Toggle, Textarea, cx, Select,
+  Toggle, Textarea, cx, Select,
 } from '../../components/ui';
+import { PillTabs } from '../../components/motion';
 
 export default function Settings() {
   const toast = useToast();
@@ -33,7 +34,7 @@ export default function Settings() {
   return (
     <div className="animate-fade-in max-w-4xl mx-auto">
       <PageHeader title="Settings" subtitle="Branding, tax, happy hour, branches & system" />
-      <Tabs className="mb-5" active={tab} onChange={setTab} tabs={[
+      <PillTabs className="mb-5" active={tab} onChange={setTab} tabs={[
         { id: 'cafe', label: 'Cafe Profile', icon: Store },
         { id: 'tax', label: 'Tax & Charges', icon: Percent },
         { id: 'offers', label: 'Offers & Loyalty', icon: Smile },

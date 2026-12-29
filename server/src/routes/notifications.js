@@ -27,7 +27,11 @@ router.get('/count', requireAuth, ah(async (_req, res) => {
 /** PATCH /api/notifications/:id/read */
 router.patch('/:id/read', requireAuth, ah(async (req, res) => {
   const n = await store.getById('notifications', req.params.id);
-  if (n) await store.update('notifications', n.id, { is_read: 1 });
+  if (n) {
+    await store.commitWrites([{
+      type: 'update', ref: store.ref('notifications', n.id), data: { is_read: 1 },
+    }]);
+  }
   const count = await unreadCount();
   const io = getIO();
   if (io) io.to('staff').emit('notification:count', { count });
@@ -37,7 +41,11 @@ router.patch('/:id/read', requireAuth, ah(async (req, res) => {
 /** POST /api/notifications/read-all */
 router.post('/read-all', requireAuth, ah(async (_req, res) => {
   const rows = await store.findWhere('notifications', 'is_read', 0);
-  await Promise.all(rows.map((n) => store.update('notifications', n.id, { is_read: 1 })));
+  // One batch avoids N update + N read-back round trips. The response still
+  // reports zero unread notifications after the commit succeeds.
+  await store.commitWrites(rows.map((n) => ({
+    type: 'update', ref: store.ref('notifications', n.id), data: { is_read: 1 },
+  })));
   const io = getIO();
   if (io) io.to('staff').emit('notification:count', { count: 0 });
   res.json({ count: 0 });

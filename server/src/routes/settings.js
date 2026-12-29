@@ -57,7 +57,7 @@ router.put('/', requireAuth, requireRole(...OWNER), ah(async (req, res) => {
   if (body.logo !== undefined) patch.logo = body.logo;
   if (!Object.keys(patch).length) return res.status(400).json({ error: 'No changes provided' });
   patch.updated_at = store.nowISO();
-  await store.update('settings', 1, patch);
+  await store.update('settings', 1, patch, { readBack: false });
   invalidateSettings();
   await audit(req, 'settings_update', Object.keys(body).join(', '));
   res.json(await getSettings());
@@ -68,7 +68,7 @@ router.post('/logo', requireAuth, requireRole(...OWNER), logoUpload.single('logo
   if (!req.file) return res.status(400).json({ error: 'No image uploaded' });
   const filename = `logo-${Date.now()}${path.extname(req.file.originalname) || '.png'}`;
   const url = await store.uploadBuffer(req.file.buffer, filename, req.file.mimetype);
-  await store.update('settings', 1, { logo: url, updated_at: store.nowISO() });
+  await store.update('settings', 1, { logo: url, updated_at: store.nowISO() }, { readBack: false });
   invalidateSettings();
   await audit(req, 'logo_upload', url);
   res.json({ logo: url, settings: await getSettings() });
@@ -127,8 +127,8 @@ router.delete('/branches/:id', requireAuth, requireRole(...OWNER), ah(async (req
     store.findWhere('users', 'branch_id', Number(b.id)),
   ]);
   await Promise.all([
-    ...tables.map((t) => store.update('tables', t.id, { branch_id: null })),
-    ...users.map((u) => store.update('users', u.id, { branch_id: null })),
+    ...tables.map((t) => store.update('tables', t.id, { branch_id: null }, { readBack: false })),
+    ...users.map((u) => store.update('users', u.id, { branch_id: null }, { readBack: false })),
   ]);
   users.forEach((u) => invalidateUserCache(u.id));
   await store.remove('branches', b.id);
@@ -147,8 +147,11 @@ const BACKUP_COLLECTIONS = [
 
 /** GET /api/system/info — app metadata for the admin footer/about. */
 router.get('/system/info', requireAuth, ah(async (_req, res) => {
+  // Only dishes need their documents (soft-delete filtering). The other
+  // collections are counts, so use aggregation instead of downloading them.
   const [dishes, orders, customers, users] = await Promise.all([
-    store.list('dishes'), store.list('orders'), store.list('customers'), store.list('users'),
+    store.list('dishes'), store.countCollection('orders'),
+    store.countCollection('customers'), store.countCollection('users'),
   ]);
   res.json({
     app: 'Smart Cafe QR Menu & Ordering Management System',
@@ -157,9 +160,9 @@ router.get('/system/info', requireAuth, ah(async (_req, res) => {
     db_size_kb: 0,
     tables: {
       dishes: dishes.filter((d) => !d.deleted_at).length,
-      orders: orders.length,
-      customers: customers.length,
-      staff: users.length,
+      orders,
+      customers,
+      staff: users,
     },
     node: process.version,
     uptime_s: Math.round(process.uptime()),

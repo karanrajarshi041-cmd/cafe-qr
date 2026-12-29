@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Plus, Pencil, Trash2, Search, Star, ChefHat, Clock, Image as ImageIcon,
+  Plus, Pencil, Trash2, Star, ChefHat, Clock, Image as ImageIcon,
   Layers, Package, MoreVertical, Grid3x3, List, AlertTriangle, Copy,
 } from 'lucide-react';
 import { api, inr } from '../../api';
@@ -106,7 +106,7 @@ export default function Dishes() {
       {/* Filters */}
       <Card className="p-3.5 mb-4">
         <div className="flex flex-wrap gap-2.5 items-center">
-          <SearchInput value={q} onChange={setQ} placeholder="Search dishes by name or description…" className="w-full sm:w-72" />
+          <SearchInput expandable value={q} onChange={setQ} placeholder="Search dishes by name or description…" className="w-full sm:w-auto" />
           <Select value={filters.category} onChange={e => setFilters(f => ({ ...f, category: e.target.value }))} className="w-auto min-w-[140px]">
             <option value="">All categories</option>
             {categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}

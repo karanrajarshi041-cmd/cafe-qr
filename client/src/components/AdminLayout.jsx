@@ -8,6 +8,7 @@ import {
 import { useAuth, useTheme, useRealtime, useToast } from '../store';
 import { api } from '../api';
 import { Modal, Field, Input, Button, Badge } from './ui';
+import { OriginMenu, Magnetic } from './motion';
 
 const NAV = [
   { group: 'Overview', items: [
@@ -119,21 +120,47 @@ export default function AdminLayout() {
                 {NAV.flatMap(g => g.items).find(i => loc.pathname.startsWith(i.to))?.label || 'Dashboard'}
               </p>
             </div>
-            <button onClick={() => setSound(!sound)} title={sound ? 'Mute notifications sound' : 'Enable notification sound'}
-              className="p-2 rounded-lg hover:bg-cafe-100 dark:hover:bg-cafe-900 text-cafe-600 dark:text-cafe-300">
-              {sound ? <Volume2 size={17} /> : <VolumeX size={17} className="opacity-50" />}
-            </button>
-            <button onClick={toggle} className="p-2 rounded-lg hover:bg-cafe-100 dark:hover:bg-cafe-900 text-cafe-600 dark:text-cafe-300">
-              {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
-            </button>
-            <NavLink to="/notifications" className="relative p-2 rounded-lg hover:bg-cafe-100 dark:hover:bg-cafe-900 text-cafe-600 dark:text-cafe-300">
-              <Bell size={17} />
-              {unread > 0 && <span className="absolute top-1 right-1 h-2.5 w-2.5 bg-red-500 rounded-full ring-2 ring-white dark:ring-[#16110c]" />}
-            </NavLink>
-            <button onClick={() => setProfileOpen(true)}
-              className="h-8 w-8 rounded-full bg-gradient-to-br from-gold to-cafe-600 text-cafe-950 font-bold text-xs flex items-center justify-center ml-1">
-              {(user?.name || '?').split(' ').map(w => w[0]).slice(0, 2).join('')}
-            </button>
+            <Magnetic strength={0.25}>
+              <button onClick={() => setSound(!sound)} title={sound ? 'Mute notifications sound' : 'Enable notification sound'}
+                className="p-2 rounded-lg hover:bg-cafe-100 dark:hover:bg-cafe-900 text-cafe-600 dark:text-cafe-300">
+                {sound ? <Volume2 size={17} /> : <VolumeX size={17} className="opacity-50" />}
+              </button>
+            </Magnetic>
+            <Magnetic strength={0.25}>
+              <button onClick={toggle} className="p-2 rounded-lg hover:bg-cafe-100 dark:hover:bg-cafe-900 text-cafe-600 dark:text-cafe-300">
+                {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
+              </button>
+            </Magnetic>
+            <Magnetic strength={0.25}>
+              <NavLink to="/notifications" className="relative p-2 rounded-lg hover:bg-cafe-100 dark:hover:bg-cafe-900 text-cafe-600 dark:text-cafe-300">
+                <Bell size={17} />
+                {unread > 0 && <span className="absolute top-1 right-1 h-2.5 w-2.5 bg-red-500 rounded-full ring-2 ring-white dark:ring-[#16110c]" />}
+              </NavLink>
+            </Magnetic>
+            {/* Origin-Aware Menu — scales from the avatar click point */}
+            <OriginMenu
+              trigger={
+                <button
+                  type="button"
+                  className="h-8 w-8 rounded-full bg-gradient-to-br from-gold to-cafe-600 text-cafe-950 font-bold text-xs flex items-center justify-center ml-1 hover:scale-105 transition-transform"
+                  aria-haspopup="menu">
+                  {(user?.name || '?').split(' ').map(w => w[0]).slice(0, 2).join('')}
+                </button>
+              }
+            >
+              {(close) => (
+                <div className="py-1">
+                  <div className="px-3 py-2 border-b border-cafe-100 dark:border-cafe-900 mb-1">
+                    <p className="text-sm font-bold text-cafe-950 dark:text-cafe-100 truncate">{user?.name}</p>
+                    <p className="text-xs text-cafe-500 truncate">{user?.email}</p>
+                    <div className="mt-1"><Badge color={ROLE_TONE[user?.role] || 'cafe'}>{ROLE_LABEL[user?.role]}</Badge></div>
+                  </div>
+                  <button onClick={() => { close(); setProfileOpen(true); }} className="w-full text-left px-3 py-2 rounded-xl text-sm hover:bg-cafe-50 dark:hover:bg-cafe-900 transition">My Account</button>
+                  <button onClick={() => { close(); setPwOpen(true); }} className="w-full text-left px-3 py-2 rounded-xl text-sm hover:bg-cafe-50 dark:hover:bg-cafe-900 transition flex items-center gap-2"><KeyRound size={14} /> Change Password</button>
+                  <button onClick={() => { close(); logout(); }} className="w-full text-left px-3 py-2 rounded-xl text-sm text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 transition flex items-center gap-2"><LogOut size={14} /> Logout</button>
+                </div>
+              )}
+            </OriginMenu>
           </div>
         </header>
         <main className="flex-1 p-4 sm:p-6 max-w-[1500px] w-full mx-auto">

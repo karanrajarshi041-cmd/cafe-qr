@@ -118,7 +118,7 @@ router.delete('/:id', requireAuth, requireRole('owner', 'super_admin'), ah(async
   }
   const orders = await store.findWhere('orders', 'waiter_id', Number(user.id));
   if (orders.length > 0) {
-    await store.update('users', user.id, { is_active: 0 });
+    await store.update('users', user.id, { is_active: 0 }, { readBack: false });
     invalidateUserCache(user.id);
     await audit(req, 'staff_deactivate', user.name);
     return res.json({ message: `${user.name} deactivated (has order history)` });
