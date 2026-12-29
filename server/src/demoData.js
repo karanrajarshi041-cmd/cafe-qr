@@ -129,7 +129,7 @@ async function generateDemoData({ dishes, tables, waiters = [], includeReservati
     if (customerId) {
       lastOrderByCustomer[customerId] = order;
       const cust = await store.getById('customers', customerId);
-      if (cust) await store.update('customers', customerId, { last_order_at: iso(when) });
+      if (cust) await store.update('customers', customerId, { last_order_at: iso(when) }, { readBack: false });
     }
     createdOrders.push(order);
     return { ...order, orderNumber, subtotal, discount, tax, service, total, when, tableId, customerId, waiterId, status };
@@ -159,7 +159,7 @@ async function generateDemoData({ dishes, tables, waiters = [], includeReservati
       created_at: iso(when), updated_at: iso(when), closed_at: iso(when),
     });
     for (const o of orderList) {
-      if (o.status !== 'completed') await store.update('orders', o.id, { status: 'completed' });
+      if (o.status !== 'completed') await store.update('orders', o.id, { status: 'completed' }, { readBack: false });
     }
     const m = pick(METHODS);
     await store.add('payments', {
@@ -225,7 +225,7 @@ async function generateDemoData({ dishes, tables, waiters = [], includeReservati
     const session = await store.add('table_sessions', {
       table_id: tableId, status: 'open', opened_at: store.nowISO(), closed_at: null,
     });
-    await store.update('tables', tableId, { status: 'occupied' });
+    await store.update('tables', tableId, { status: 'occupied' }, { readBack: false });
     return session.id;
   }
 
@@ -445,7 +445,7 @@ async function resetDemoData() {
   try { await store.setNumberCounter('order', 0); } catch (_) {}
   try { await store.setNumberCounter('bill', 0); } catch (_) {}
   for (const t of sortedTables) {
-    await store.update('tables', t.id, { status: 'available' });
+    await store.update('tables', t.id, { status: 'available' }, { readBack: false });
   }
   return generateDemoData({ dishes, tables: sortedTables, waiters, includeReservations: false });
 }

@@ -271,7 +271,7 @@ router.put('/dishes/:id', requireAuth, requireRole(...ADMIN_ROLES), upload.singl
   else if (body.dish_image !== undefined) values.dish_image = body.dish_image;
   if (Object.keys(values).length) {
     values.updated_at = store.nowISO();
-    await store.update('dishes', existing.id, values);
+    await store.update('dishes', existing.id, values, { readBack: false });
     invalidateMenuCache();
   }
   await audit(req, 'dish_update', existing.dish_name);
@@ -285,7 +285,7 @@ router.patch('/dishes/:id/availability', requireAuth, requireRole(...ADMIN_ROLES
   if (!allowed.includes(status)) return res.status(400).json({ error: 'Invalid availability status' });
   const dish = await store.getById('dishes', req.params.id);
   if (!dish || dish.deleted_at) return res.status(404).json({ error: 'Dish not found' });
-  await store.update('dishes', dish.id, { availability_status: status, updated_at: store.nowISO() });
+  await store.update('dishes', dish.id, { availability_status: status, updated_at: store.nowISO() }, { readBack: false });
   invalidateMenuCache();
   await audit(req, 'dish_availability', `${dish.dish_name} → ${status}`);
   res.json(await dishRow(dish.id));
@@ -316,7 +316,7 @@ router.post('/dishes/bulk', requireAuth, requireRole(...ADMIN_ROLES), ah(async (
   let n = 0;
   for (const id of idList) {
     const d = await store.getById('dishes', id);
-    if (d && !d.deleted_at) { await store.update('dishes', id, patch); n++; }
+    if (d && !d.deleted_at) { await store.update('dishes', id, patch, { readBack: false }); n++; }
   }
   if (n > 0) invalidateMenuCache();
   await audit(req, 'dish_bulk', `${action} × ${idList.length}`);
@@ -327,7 +327,7 @@ router.post('/dishes/bulk', requireAuth, requireRole(...ADMIN_ROLES), ah(async (
 router.delete('/dishes/:id', requireAuth, requireRole(...ADMIN_ROLES), ah(async (req, res) => {
   const dish = await store.getById('dishes', req.params.id);
   if (!dish || dish.deleted_at) return res.status(404).json({ error: 'Dish not found' });
-  await store.update('dishes', dish.id, { deleted_at: store.nowISO(), updated_at: store.nowISO() });
+  await store.update('dishes', dish.id, { deleted_at: store.nowISO(), updated_at: store.nowISO() }, { readBack: false });
   invalidateMenuCache();
   await audit(req, 'dish_delete', dish.dish_name);
   res.json({ message: `"${dish.dish_name}" deleted from menu` });

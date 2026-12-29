@@ -117,7 +117,7 @@ router.patch('/:id/status', requireAuth, ah(async (req, res) => {
     status,
     cancelled_reason: status === 'cancelled' ? String(reason).slice(0, 300) : null,
     updated_at: store.nowISO(),
-  });
+  }, { readBack: false });
 
   if (status === 'completed') await deductInventory(order.id, req.user.id, order);
 
@@ -145,7 +145,7 @@ router.post('/:id/assign', requireAuth, requireRole('manager', 'owner', 'waiter'
   if (!waiter || !['waiter', 'manager'].includes(waiter.role) || !waiter.is_active) {
     return res.status(400).json({ error: 'Waiter not found' });
   }
-  await store.update('orders', order.id, { waiter_id: waiter.id, updated_at: store.nowISO() });
+  await store.update('orders', order.id, { waiter_id: waiter.id, updated_at: store.nowISO() }, { readBack: false });
   await audit(req, 'order_assign', `${order.order_number} → ${waiter.name}`);
   await broadcastOrder({ id: order.id });
   res.json(await getOrder(order.id));

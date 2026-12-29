@@ -160,7 +160,7 @@ router.delete('/:id', requireAuth, requireRole(...MANAGER), ah(async (req, res) 
   if (!c) return res.status(404).json({ error: 'Customer not found' });
   const orders = await store.findWhere('orders', 'customer_id', Number(c.id));
   if (orders.length > 0) {
-    await store.update('customers', c.id, { name: null, phone: null, email: null, loyalty_points: 0 });
+    await store.update('customers', c.id, { name: null, phone: null, email: null, loyalty_points: 0 }, { readBack: false });
     await audit(req, 'customer_anonymize', `#${c.id}`);
     return res.json({ message: 'Customer anonymized (order history preserved)' });
   }

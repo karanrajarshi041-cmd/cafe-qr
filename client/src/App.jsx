@@ -1,22 +1,33 @@
-import React from 'react';
+import React, { lazy, Suspense } from 'react';
 import { HashRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from './store';
 import { Spinner } from './components/ui';
 import AdminLayout from './components/AdminLayout';
-import Login from './pages/admin/Login';
-import Dashboard from './pages/admin/Dashboard';
-import Dishes from './pages/admin/Dishes';
-import Categories from './pages/admin/Categories';
-import TablesPage from './pages/admin/Tables';
-import Orders from './pages/admin/Orders';
-import Billing from './pages/admin/Billing';
-import Staff from './pages/admin/Staff';
-import Inventory from './pages/admin/Inventory';
-import Customers from './pages/admin/Customers';
-import Reports from './pages/admin/Reports';
-import Notifications from './pages/admin/Notifications';
-import Settings from './pages/admin/Settings';
-import CustomerMenu from './pages/customer/Menu';
+
+// Keep the initial login/customer experience small. Each route downloads its
+// own page (and charting code) only when that route is opened.
+const Login = lazy(() => import('./pages/admin/Login'));
+const Dashboard = lazy(() => import('./pages/admin/Dashboard'));
+const Dishes = lazy(() => import('./pages/admin/Dishes'));
+const Categories = lazy(() => import('./pages/admin/Categories'));
+const TablesPage = lazy(() => import('./pages/admin/Tables'));
+const Orders = lazy(() => import('./pages/admin/Orders'));
+const Billing = lazy(() => import('./pages/admin/Billing'));
+const Staff = lazy(() => import('./pages/admin/Staff'));
+const Inventory = lazy(() => import('./pages/admin/Inventory'));
+const Customers = lazy(() => import('./pages/admin/Customers'));
+const Reports = lazy(() => import('./pages/admin/Reports'));
+const Notifications = lazy(() => import('./pages/admin/Notifications'));
+const Settings = lazy(() => import('./pages/admin/Settings'));
+const CustomerMenu = lazy(() => import('./pages/customer/Menu'));
+
+function PageLoader() {
+  return <div className="min-h-[50vh] flex items-center justify-center"><Spinner label="Loading page…" /></div>;
+}
+
+function Page({ children }) {
+  return <Suspense fallback={<PageLoader />}>{children}</Suspense>;
+}
 
 function Protected({ children }) {
   const { user, loading } = useAuth();
@@ -43,22 +54,22 @@ export default function App() {
   return (
     <HashRouter>
       <Routes>
-        <Route path="/t/:token" element={<CustomerMenu />} />
-        <Route path="/login" element={<Login />} />
+        <Route path="/t/:token" element={<Page><CustomerMenu /></Page>} />
+        <Route path="/login" element={<Page><Login /></Page>} />
         <Route path="/" element={<Protected><AdminLayout /></Protected>}>
           <Route index element={<Navigate to="/dashboard" replace />} />
-          <Route path="dashboard" element={<Dashboard />} />
-          <Route path="orders" element={<Orders />} />
-          <Route path="dishes" element={<AdminOnly roles={['owner', 'manager', 'kitchen']}><Dishes /></AdminOnly>} />
-          <Route path="categories" element={<AdminOnly roles={['owner', 'manager']}><Categories /></AdminOnly>} />
-          <Route path="tables" element={<TablesPage />} />
-          <Route path="billing" element={<Billing />} />
-          <Route path="staff" element={<AdminOnly roles={['owner', 'manager']}><Staff /></AdminOnly>} />
-          <Route path="inventory" element={<Inventory />} />
-          <Route path="customers" element={<AdminOnly roles={['owner', 'manager', 'cashier']}><Customers /></AdminOnly>} />
-          <Route path="reports" element={<AdminOnly roles={['owner', 'manager', 'cashier']}><Reports /></AdminOnly>} />
-          <Route path="notifications" element={<Notifications />} />
-          <Route path="settings" element={<AdminOnly roles={['owner']}><Settings /></AdminOnly>} />
+          <Route path="dashboard" element={<Page><Dashboard /></Page>} />
+          <Route path="orders" element={<Page><Orders /></Page>} />
+          <Route path="dishes" element={<AdminOnly roles={['owner', 'manager', 'kitchen']}><Page><Dishes /></Page></AdminOnly>} />
+          <Route path="categories" element={<AdminOnly roles={['owner', 'manager']}><Page><Categories /></Page></AdminOnly>} />
+          <Route path="tables" element={<Page><TablesPage /></Page>} />
+          <Route path="billing" element={<Page><Billing /></Page>} />
+          <Route path="staff" element={<AdminOnly roles={['owner', 'manager']}><Page><Staff /></Page></AdminOnly>} />
+          <Route path="inventory" element={<Page><Inventory /></Page>} />
+          <Route path="customers" element={<AdminOnly roles={['owner', 'manager', 'cashier']}><Page><Customers /></Page></AdminOnly>} />
+          <Route path="reports" element={<AdminOnly roles={['owner', 'manager', 'cashier']}><Page><Reports /></Page></AdminOnly>} />
+          <Route path="notifications" element={<Page><Notifications /></Page>} />
+          <Route path="settings" element={<AdminOnly roles={['owner']}><Page><Settings /></Page></AdminOnly>} />
           <Route path="*" element={<Navigate to="/dashboard" replace />} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />

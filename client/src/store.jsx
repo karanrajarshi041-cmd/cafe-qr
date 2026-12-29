@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
 import { api, getToken, setToken } from './api';
 import { getSocket, refreshSocketAuth, beep } from './socket';
+import { HoldButton } from './components/motion';
 
 /* --------------------------------- Toasts --------------------------------- */
 const ToastCtx = createContext(null);
@@ -101,9 +102,19 @@ export function ConfirmProvider({ children }) {
             <p className="text-sm text-cafe-800/80 dark:text-cafe-200/70 mt-2 whitespace-pre-line">{state.message}</p>
             <div className="flex justify-end gap-2 mt-5">
               <button onClick={() => close(false)} className="px-4 py-2 text-sm rounded-lg border border-cafe-200 dark:border-cafe-800 text-cafe-800 dark:text-cafe-200 hover:bg-cafe-50 dark:hover:bg-cafe-900 transition">Cancel</button>
-              <button onClick={() => close(true)} className={`px-4 py-2 text-sm rounded-lg text-white font-medium transition ${state.danger ? 'bg-red-600 hover:bg-red-700' : 'bg-cafe-800 hover:bg-cafe-900'}`}>
-                {state.confirmText || 'Confirm'}
-              </button>
+              {state.danger ? (
+                <HoldButton
+                  onConfirm={() => close(true)}
+                  duration={900}
+                  className="px-4 py-2 text-sm rounded-lg"
+                >
+                  {state.confirmText || 'Hold to confirm'}
+                </HoldButton>
+              ) : (
+                <button onClick={() => close(true)} className="px-4 py-2 text-sm rounded-lg text-white font-medium transition bg-cafe-800 hover:bg-cafe-900">
+                  {state.confirmText || 'Confirm'}
+                </button>
+              )}
             </div>
           </div>
         </div>

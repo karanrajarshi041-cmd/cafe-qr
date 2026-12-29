@@ -26,6 +26,7 @@ export default {
         'slide-in-right': { from: { transform: 'translateX(100%)' }, to: { transform: 'translateX(0)' } },
         'pop-in': { from: { opacity: 0, transform: 'scale(0.95)' }, to: { opacity: 1, transform: 'scale(1)' } },
         shimmer: { '100%': { transform: 'translateX(100%)' } },
+        handoff: { from: { opacity: 0, transform: 'translateY(8px) scale(.995)' }, to: { opacity: 1, transform: 'translateY(0) scale(1)' } },
       },
       animation: {
         'fade-in': 'fade-in .3s ease-out',
@@ -33,6 +34,7 @@ export default {
         'slide-in-right': 'slide-in-right .3s ease-out',
         'pop-in': 'pop-in .2s ease-out',
         shimmer: 'shimmer 1.6s infinite',
+        handoff: 'handoff .35s cubic-bezier(.2,.9,.3,1) both',
       },
     },
   },

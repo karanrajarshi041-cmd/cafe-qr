@@ -92,7 +92,7 @@ export default function Login() {
             </Field>
           </div>
 
-          <Button type="submit" loading={busy} className="w-full mt-5" size="lg" icon={ArrowRight}>
+          <Button type="submit" loading={busy} magnetic className="w-full mt-5" size="lg" icon={ArrowRight}>
             Sign In
           </Button>
 

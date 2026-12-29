@@ -106,7 +106,7 @@ router.post('/:id/adjust', requireAuth, requireRole(...MANAGER, 'kitchen'), ah(a
   if (!reason || !String(reason).trim()) return res.status(400).json({ error: 'A reason is required' });
   const newQty = Math.max(0, Math.round((Number(ing.quantity) + delta) * 1000) / 1000);
   const applied = Math.round((newQty - Number(ing.quantity)) * 1000) / 1000;
-  await store.update('ingredients', ing.id, { quantity: newQty, updated_at: store.nowISO() });
+  await store.update('ingredients', ing.id, { quantity: newQty, updated_at: store.nowISO() }, { readBack: false });
   await store.add('stock_movements', {
     ingredient_id: ing.id,
     change: applied,
@@ -141,7 +141,7 @@ router.post('/purchases', requireAuth, requireRole(...MANAGER), ah(async (req, r
     purchased_at: store.nowISO(),
   });
   const newQty = Math.round((Number(ing.quantity) + qty) * 1000) / 1000;
-  await store.update('ingredients', ing.id, { quantity: newQty, updated_at: store.nowISO() });
+  await store.update('ingredients', ing.id, { quantity: newQty, updated_at: store.nowISO() }, { readBack: false });
   await store.add('stock_movements', {
     ingredient_id: ing.id, change: qty, type: 'purchase',
     reference: `purchase:${purchase.id}`, note: notes || 'Purchase', user_id: req.user.id,
@@ -254,7 +254,7 @@ router.delete('/suppliers/:id', requireAuth, requireRole(...MANAGER), ah(async (
   const s = await store.getById('suppliers', req.params.id);
   if (!s) return res.status(404).json({ error: 'Supplier not found' });
   const ings = await store.findWhere('ingredients', 'supplier_id', Number(s.id));
-  await Promise.all(ings.map((i) => store.update('ingredients', i.id, { supplier_id: null, updated_at: store.nowISO() })));
+  await Promise.all(ings.map((i) => store.update('ingredients', i.id, { supplier_id: null, updated_at: store.nowISO() }, { readBack: false })));
   await store.remove('suppliers', s.id);
   await audit(req, 'supplier_delete', s.name);
   res.json({ message: 'Supplier removed' });

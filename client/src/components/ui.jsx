@@ -1,10 +1,16 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { X, Search, Inbox, Loader2 } from 'lucide-react';
 
 export const cx = (...a) => a.filter(Boolean).join(' ');
 
 /* --------------------------------- Button ---------------------------------- */
-export function Button({ children, variant = 'primary', size = 'md', loading, icon: Icon, className, ...p }) {
+/**
+ * Button with built-in motion:
+ *  · magnetic (prop `magnetic`) — pulls toward cursor on fine pointers
+ *  · button-to-progress (prop `progress`) — fills while `loading`
+ * Both are opt-in so existing call sites keep working unchanged.
+ */
+export function Button({ children, variant = 'primary', size = 'md', loading, progress, magnetic, icon: Icon, className, style, onMouseMove, onMouseLeave, ...p }) {
   const variants = {
     primary: 'bg-cafe-800 text-white hover:bg-cafe-900 shadow-sm',
     gold: 'bg-gold text-cafe-950 hover:bg-gold/90 shadow-sm',
@@ -16,13 +22,38 @@ export function Button({ children, variant = 'primary', size = 'md', loading, ic
     dark: 'bg-cafe-950 text-white hover:bg-black dark:bg-white dark:text-cafe-950',
   };
   const sizes = { sm: 'px-2.5 py-1.5 text-xs', md: 'px-4 py-2.5 text-sm', lg: 'px-5 py-3 text-base', icon: 'p-2' };
-  return (
-    <button {...p} disabled={loading || p.disabled}
-      className={cx('inline-flex items-center justify-center gap-1.5 rounded-xl font-medium transition-all active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none', variants[variant], sizes[size], className)}>
-      {loading ? <Loader2 size={16} className="animate-spin" /> : Icon ? <Icon size={16} /> : null}
-      {children}
+
+  const ref = useRef(null);
+  const [mag, setMag] = useState({ x: 0, y: 0, on: false });
+  const fine = typeof window !== 'undefined' && window.matchMedia?.('(pointer: fine)').matches && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+  const onMove = (e) => {
+    if (!magnetic || !fine || !ref.current) return;
+    const r = ref.current.getBoundingClientRect();
+    setMag({ x: (e.clientX - (r.left + r.width / 2)) * 0.3, y: (e.clientY - (r.top + r.height / 2)) * 0.3, on: true });
+  };
+
+  const btn = (
+    <button {...p} ref={ref} disabled={loading || p.disabled}
+      onMouseMove={(e) => { onMouseMove?.(e); onMove(e); }}
+      onMouseLeave={(e) => { onMouseLeave?.(e); setMag({ x: 0, y: 0, on: false }); }}
+      style={magnetic ? { ...style, transform: `translate(${mag.x}px, ${mag.y}px)`, transition: mag.on ? 'transform .12s ease-out' : 'transform .45s cubic-bezier(.34,1.56,.64,1)' } : style}
+      className={cx('relative overflow-hidden inline-flex items-center justify-center gap-1.5 rounded-xl font-medium transition-all active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none', variants[variant], sizes[size], className)}>
+      {loading && (
+        <>
+          <span aria-hidden className="absolute inset-y-0 left-0 bg-white/25 transition-[width] duration-300"
+            style={{ width: progress != null ? `${Math.min(100, Math.max(0, progress))}%` : '100%' }} />
+          {progress == null && <span aria-hidden className="absolute inset-0 animate-progress-slide bg-white/20" />}
+        </>
+      )}
+      <span className="relative z-10 inline-flex items-center gap-1.5">
+        {loading ? <Loader2 size={16} className="animate-spin" /> : Icon ? <Icon size={16} /> : null}
+        {children}
+      </span>
     </button>
   );
+
+  return btn;
 }
 
 /* --------------------------------- Inputs ---------------------------------- */
@@ -48,7 +79,51 @@ export function Field({ label, hint, error, children, required }) {
     </label>
   );
 }
-export function SearchInput({ value, onChange, placeholder = 'Search…', className }) {
+/**
+ * SearchInput — supports `expandable` (Search Expand pattern):
+ * collapsed round icon → springs open into a full input.
+ * Default (no prop) keeps the classic always-visible input.
+ */
+export function SearchInput({ value, onChange, placeholder = 'Search…', className, expandable }) {
+  const [open, setOpen] = useState(false);
+  const inputRef = useRef(null);
+  useEffect(() => { if (open) inputRef.current?.focus(); }, [open]);
+  useEffect(() => { if (value) setOpen(true); }, [value]);
+
+  if (expandable) {
+    return (
+      <div className={cx('relative inline-flex items-center', className)}>
+        <div
+          className={cx(
+            'flex items-center overflow-hidden rounded-xl border bg-white dark:bg-cafe-900 transition-all duration-300 ease-[cubic-bezier(.34,1.4,.64,1)]',
+            open ? 'w-full sm:w-72 border-gold/70 shadow-[0_0_0_3px_rgba(217,155,47,.15)]' : 'w-10 h-10 justify-center border-cafe-200 dark:border-cafe-800 cursor-pointer hover:border-gold'
+          )}
+          style={{ height: open ? undefined : 40 }}
+          onClick={() => !open && setOpen(true)}
+          role={open ? undefined : 'button'}
+          aria-label={open ? undefined : 'Open search'}
+          tabIndex={open ? undefined : 0}
+          onKeyDown={(e) => { if (!open && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setOpen(true); } }}
+        >
+          <Search size={16} className={cx('shrink-0 text-cafe-400', open && 'ml-3')} />
+          {open && (
+            <>
+              <input ref={inputRef} value={value} onChange={e => onChange(e.target.value)}
+                onBlur={() => { if (!value) setOpen(false); }}
+                onKeyDown={(e) => { if (e.key === 'Escape') { onChange(''); setOpen(false); inputRef.current?.blur(); } }}
+                placeholder={placeholder}
+                className="flex-1 min-w-0 px-2.5 py-2.5 text-sm bg-transparent outline-none placeholder:text-cafe-400 animate-fade-in" />
+              <button type="button" onClick={() => value ? onChange('') : setOpen(false)}
+                className="p-2 text-cafe-400 hover:text-cafe-700 shrink-0" aria-label="Clear or close search">
+                <X size={15} />
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className={cx('relative', className)}>
       <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-cafe-400" />
@@ -60,12 +135,25 @@ export function SearchInput({ value, onChange, placeholder = 'Search…', classN
 }
 
 /* --------------------------------- Toggle ---------------------------------- */
+/** Toggle Squash — knob stretches toward travel, squashes on landing. */
 export function Toggle({ checked, onChange, label, disabled }) {
+  const [squash, setSquash] = useState(false);
+  const squashTimer = useRef(null);
+  useEffect(() => () => clearTimeout(squashTimer.current), []);
+  const toggle = () => {
+    if (disabled) return;
+    if (squashTimer.current) clearTimeout(squashTimer.current);
+    setSquash(true);
+    onChange(!checked);
+    squashTimer.current = setTimeout(() => setSquash(false), 280);
+  };
   return (
-    <button type="button" disabled={disabled} onClick={() => onChange(!checked)}
+    <button type="button" disabled={disabled} onClick={toggle} aria-pressed={checked}
       className="flex items-center gap-2.5 group">
-      <span className={cx('relative inline-flex h-6 w-11 flex-shrink-0 rounded-full transition-colors', checked ? 'bg-emerald-500' : 'bg-cafe-300 dark:bg-cafe-700', disabled && 'opacity-50')}>
-        <span className={cx('inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform mt-0.5', checked ? 'translate-x-[22px]' : 'translate-x-[2px]')} />
+      <span className={cx('relative inline-flex h-6 w-11 flex-shrink-0 rounded-full transition-colors duration-300', checked ? 'bg-emerald-500' : 'bg-cafe-300 dark:bg-cafe-700', disabled && 'opacity-50')}>
+        <span className={cx('inline-block h-5 w-5 transform transition-transform duration-300 ease-[cubic-bezier(.34,1.56,.64,1)] mt-0.5', checked ? 'translate-x-[22px]' : 'translate-x-[2px]')}>
+          <span className={cx('block h-full w-full rounded-full bg-white shadow', squash && 'animate-toggle-squash')} />
+        </span>
       </span>
       {label && <span className="text-sm text-cafe-800 dark:text-cafe-200">{label}</span>}
     </button>
@@ -182,25 +270,48 @@ export function Spinner({ full, label }) {
   return full ? <div className="flex items-center justify-center py-24">{c}</div> : c;
 }
 export function Skeleton({ className }) {
-  return <div className={cx('relative overflow-hidden bg-cafe-100 dark:bg-cafe-900 rounded-lg', className)}>
-    <div className="absolute inset-0 -translate-x-full bg-gradient-to-r from-transparent via-white/50 dark:via-white/10 to-transparent animate-shimmer" style={{ animationDuration: '1.6s' }} />
-  </div>;
+  return <div className={cx('skeleton-shimmer rounded-lg', className)} />;
 }
 
 /* ---------------------------------- Tabs ----------------------------------- */
+/** Tab Pill Glide — pill slides/stretches between tabs. Same API as before. */
 export function Tabs({ tabs, active, onChange, className }) {
+  const refs = useRef({});
+  const containerRef = useRef(null);
+  const [pill, setPill] = useState({ left: 0, width: 0, visible: false });
+
+  const measure = useCallback(() => {
+    const el = refs.current[active];
+    if (!el || !containerRef.current) return;
+    const cRect = containerRef.current.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    setPill({ left: r.left - cRect.left + containerRef.current.scrollLeft, width: r.width, visible: true });
+  }, [active]);
+
+  useEffect(() => {
+    measure();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    if (containerRef.current) ro?.observe(containerRef.current);
+    window.addEventListener('resize', measure);
+    return () => { ro?.disconnect(); window.removeEventListener('resize', measure); };
+  }, [measure, tabs]);
+
   return (
-    <div className={cx('flex gap-1 overflow-x-auto border-b border-cafe-100 dark:border-cafe-900 -mb-px', className)}>
-      {tabs.map(t => (
-        <button key={t.id} onClick={() => onChange(t.id)}
-          className={cx('px-4 py-2.5 text-sm font-medium whitespace-nowrap border-b-2 -mb-px transition flex items-center gap-1.5',
-            active === t.id
-              ? 'border-gold text-cafe-900 dark:text-gold'
-              : 'border-transparent text-cafe-500 hover:text-cafe-800 dark:hover:text-cafe-300')}>
-          {t.icon && <t.icon size={15} />}{t.label}
-          {t.count != null && <span className="text-[10px] bg-cafe-100 dark:bg-cafe-900 px-1.5 py-0.5 rounded-full">{t.count}</span>}
-        </button>
-      ))}
+    <div ref={containerRef} className={cx('relative flex gap-1 overflow-x-auto btn-scroll p-1 rounded-2xl bg-cafe-100/70 dark:bg-cafe-900/60', className)}>
+      <span aria-hidden
+        className={cx('absolute top-1 bottom-1 rounded-xl bg-cafe-950 dark:bg-gold shadow transition-all duration-300 ease-[cubic-bezier(.34,1.4,.64,1)]', !pill.visible && 'opacity-0')}
+        style={{ left: pill.left, width: pill.width }} />
+      {tabs.map(t => {
+        const isActive = active === t.id;
+        return (
+          <button type="button" key={t.id} ref={(el) => { if (el) refs.current[t.id] = el; }} onClick={() => onChange(t.id)}
+            className={cx('relative z-10 px-4 py-2 text-sm font-semibold whitespace-nowrap transition-colors duration-200 flex items-center gap-1.5 shrink-0 rounded-xl',
+              isActive ? 'text-white dark:text-cafe-950' : 'text-cafe-600 dark:text-cafe-300 hover:text-cafe-900 dark:hover:text-white')}>
+            {t.icon && <t.icon size={15} />}{t.label}
+            {t.count != null && <span className={cx('text-[10px] px-1.5 py-0.5 rounded-full font-bold', isActive ? 'bg-white/20 dark:bg-cafe-950/15' : 'bg-cafe-200/70 dark:bg-cafe-800')}>{t.count}</span>}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -217,7 +328,41 @@ export function PageHeader({ title, subtitle, actions }) {
     </div>
   );
 }
-export function Stat({ label, value, sub, icon: Icon, tone = 'cafe' }) {
+/** Velocity Tilt hook (fine pointers only) — shared by Stat / Card. */
+function useVelocityTilt(max = 6) {
+  const ref = useRef(null);
+  const s = useRef({ rx: 0, ry: 0, tx: 0, ty: 0, raf: null, last: null });
+  const fine = typeof window !== 'undefined' && window.matchMedia?.('(pointer: fine)').matches && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  const loop = () => {
+    const st = s.current;
+    st.rx += (st.tx - st.rx) * 0.18;
+    st.ry += (st.ty - st.ry) * 0.18;
+    if (ref.current) ref.current.style.transform = `perspective(800px) rotateX(${st.rx.toFixed(2)}deg) rotateY(${st.ry.toFixed(2)}deg)`;
+    if (Math.abs(st.tx - st.rx) > 0.05 || Math.abs(st.ty - st.ry) > 0.05) st.raf = requestAnimationFrame(loop);
+    else st.raf = null;
+  };
+  const kick = () => { if (!s.current.raf) s.current.raf = requestAnimationFrame(loop); };
+  const onMove = (e) => {
+    if (!fine || !ref.current) return;
+    const st = s.current;
+    const now = performance.now();
+    const r = ref.current.getBoundingClientRect();
+    const px = (e.clientX - r.left) / r.width - 0.5;
+    const py = (e.clientY - r.top) / r.height - 0.5;
+    let vx = 0, vy = 0;
+    if (st.last) { const dt = Math.max(1, now - st.last.t); vx = (e.clientX - st.last.x) / dt; vy = (e.clientY - st.last.y) / dt; }
+    st.last = { x: e.clientX, y: e.clientY, t: now };
+    const boost = Math.min(1.6, 1 + Math.hypot(vx, vy) * 1.2);
+    st.ty = px * 2 * max * boost;
+    st.tx = -py * 2 * max * boost;
+    kick();
+  };
+  const onLeave = () => { s.current.tx = 0; s.current.ty = 0; s.current.last = null; kick(); };
+  useEffect(() => () => { if (s.current.raf) cancelAnimationFrame(s.current.raf); }, []);
+  return { ref, onMove, onLeave };
+}
+
+export function Stat({ label, value, sub, icon: Icon, tone = 'cafe', tilt = true }) {
   const tones = {
     cafe: 'bg-cafe-100 text-cafe-800 dark:bg-cafe-900 dark:text-cafe-200',
     green: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300',
@@ -226,14 +371,17 @@ export function Stat({ label, value, sub, icon: Icon, tone = 'cafe' }) {
     red: 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300',
     purple: 'bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300',
   };
+  const t = useVelocityTilt(5);
   return (
-    <Card className="p-4 flex items-start gap-3 animate-fade-in">
-      {Icon && <div className={cx('p-2.5 rounded-xl', tones[tone])}><Icon size={18} /></div>}
-      <div className="min-w-0">
-        <p className="text-xs font-semibold uppercase tracking-wide text-cafe-500 dark:text-cafe-400">{label}</p>
-        <p className="text-xl font-bold text-cafe-950 dark:text-cafe-50 truncate">{value}</p>
-        {sub && <p className="text-xs text-cafe-500 dark:text-cafe-400 truncate">{sub}</p>}
-      </div>
-    </Card>
+    <div ref={tilt ? t.ref : undefined} onMouseMove={tilt ? t.onMove : undefined} onMouseLeave={tilt ? t.onLeave : undefined} className="will-change-transform">
+      <Card className="p-4 flex items-start gap-3 animate-fade-in h-full">
+        {Icon && <div className={cx('p-2.5 rounded-xl', tones[tone])}><Icon size={18} /></div>}
+        <div className="min-w-0">
+          <p className="text-xs font-semibold uppercase tracking-wide text-cafe-500 dark:text-cafe-400">{label}</p>
+          <p className="text-xl font-bold text-cafe-950 dark:text-cafe-50 truncate">{value}</p>
+          {sub && <p className="text-xs text-cafe-500 dark:text-cafe-400 truncate">{sub}</p>}
+        </div>
+      </Card>
+    </div>
   );
 }

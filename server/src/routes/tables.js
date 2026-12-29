@@ -160,7 +160,7 @@ router.put('/:id', requireAuth, requireRole(...MANAGER), ah(async (req, res) => 
     area: area !== undefined ? (area || 'Indoor') : t.area,
     is_active: is_active !== undefined ? (is_active ? 1 : 0) : t.is_active,
     branch_id: branch_id !== undefined ? (branch_id ? Number(branch_id) : null) : t.branch_id,
-  });
+  }, { readBack: false });
   await audit(req, 'table_update', table_number || t.table_number);
   res.json(await tableFull(await store.getById('tables', t.id)));
 }));
@@ -173,7 +173,7 @@ router.delete('/:id', requireAuth, requireRole(...MANAGER), ah(async (req, res) 
   if (orders.length > 0) {
     const open = await findOpenSession(t.id);
     if (open) return res.status(400).json({ error: 'This table has an active session — settle the bill first' });
-    await store.update('tables', t.id, { is_active: 0, status: t.status === 'reserved' ? 'reserved' : 'available' });
+    await store.update('tables', t.id, { is_active: 0, status: t.status === 'reserved' ? 'reserved' : 'available' }, { readBack: false });
     await audit(req, 'table_deactivate', t.table_number);
     return res.json({ message: `Table ${t.table_number} deactivated (order history preserved)` });
   }
@@ -377,7 +377,7 @@ router.patch('/:id/reserve', requireAuth, requireRole(...MANAGER, 'waiter'), ah(
   const { status } = req.body || {};
   if (!['available', 'reserved'].includes(status)) return res.status(400).json({ error: 'Status must be available or reserved' });
   if (status === 'available' && t.status === 'occupied') return res.status(400).json({ error: 'Table is occupied — settle the session first' });
-  await store.update('tables', t.id, { status });
+  await store.update('tables', t.id, { status }, { readBack: false });
   res.json(await tableFull(await store.getById('tables', t.id)));
 }));
 
