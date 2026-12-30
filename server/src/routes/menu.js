@@ -140,8 +140,8 @@ function parseJsonFieldBody(body) {
 
 /* ----------------------------- Categories ----------------------------- */
 
-/** GET /api/menu/categories — full list for admin (auth optional so admin UI can preload). */
-router.get('/categories', ah(async (_req, res) => {
+/** GET /api/menu/categories — full list for admin (login required; every caller is an admin page). */
+router.get('/categories', requireAuth, ah(async (_req, res) => {
   const [cats, dishes] = await Promise.all([store.list('categories'), store.list('dishes')]);
   const counts = new Map();
   for (const d of dishes) {
@@ -196,13 +196,19 @@ router.put('/categories/:id', requireAuth, requireRole(...ADMIN_ROLES), ah(async
   if (slugChanged && !await unique.claim('category_slug', slug, cat.id)) {
     return res.status(409).json({ error: 'A category with this name already exists' });
   }
-  const updated = await store.update('categories', cat.id, {
-    name: name ? String(name).trim() : cat.name,
-    slug,
-    image: image !== undefined ? image : cat.image,
-    sort_order: sort_order !== undefined ? Number(sort_order) || 0 : cat.sort_order,
-    is_active: is_active !== undefined ? (is_active ? 1 : 0) : cat.is_active,
-  });
+  let updated;
+  try {
+    updated = await store.update('categories', cat.id, {
+      name: name ? String(name).trim() : cat.name,
+      slug,
+      image: image !== undefined ? image : cat.image,
+      sort_order: sort_order !== undefined ? Number(sort_order) || 0 : cat.sort_order,
+      is_active: is_active !== undefined ? (is_active ? 1 : 0) : cat.is_active,
+    });
+  } catch (e) {
+    if (slugChanged) await unique.release('category_slug', slug, cat.id);
+    throw e;
+  }
   if (slugChanged) await unique.release('category_slug', cat.slug, cat.id);
   invalidateMenuCache();
   await audit(req, 'category_update', String(name || cat.name));

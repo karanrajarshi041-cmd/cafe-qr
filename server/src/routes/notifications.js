@@ -12,9 +12,13 @@ const ah = store.ah;
 /** GET /api/notifications?unread=1&limit= */
 router.get('/', requireAuth, ah(async (req, res) => {
   const { unread, limit } = req.query;
+  const effectiveLimit = Math.min(300, Number(limit) || 100);
+  // Bounded newest-first in the database — notifications accumulate
+  // forever, so listing the collection to return the latest 100 burned
+  // more reads every day the cafe operated.
   let rows = unread === '1'
-    ? await store.findWhere('notifications', 'is_read', 0)
-    : await store.list('notifications');
+    ? await store.findWhere('notifications', 'is_read', 0, { orderByField: 'id', orderDirection: 'desc', limit: effectiveLimit })
+    : await store.queryRange('notifications', null, null, null, { orderByField: 'id', orderDirection: 'desc', limit: effectiveLimit });
   rows = rows.sort((a, b) => Number(b.id) - Number(a.id)).slice(0, Math.min(300, Number(limit) || 100));
   res.json({ notifications: rows, unread: await unreadCount() });
 }));

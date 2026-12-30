@@ -1,3 +1,12 @@
+-- ============================================================================
+--  LEGACY REFERENCE ONLY — NOT USED BY THE APP.
+--  The shipped application runs on Cloud Firestore (server/src/store.js).
+--  This file records the old SQLite design that server/data/cafe.db (the
+--  one-off `npm run migrate:sqlite` source) was built from. See
+--  DATABASE-AUDIT.md. Note it also lacks the columns/constraints added
+--  later in the Firestore era (e.g. there is no UNIQUE(user_id, day) on
+--  attendance, which is how duplicate check-ins were possible).
+-- ============================================================================
 CREATE TABLE settings (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   cafe_name TEXT NOT NULL DEFAULT 'G.D. & Co. Cafe',

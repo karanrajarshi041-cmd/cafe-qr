@@ -13,6 +13,20 @@ const couponsRouter = express.Router();
 const ah = store.ah;
 const MANAGER = ['owner', 'manager'];
 
+/**
+ * Canonical phone form: digits only, last 10. The public order route has
+ * always stored phones this way, but staff-created customers kept the raw
+ * formatting ('+91 98300 11111'), so the same person got two profiles —
+ * the exact-match lookups and trim/lowercase claims never saw them as
+ * the same number, and loyalty/history split across both.
+ */
+function normalizePhone(v) {
+  if (v === null || v === undefined) return null;
+  const digits = String(v).replace(/\D/g, '');
+  if (!digits) return null;
+  return digits.length > 10 ? digits.slice(-10) : digits;
+}
+
 /** GET /api/customers — list with stats. */
 router.get('/', requireAuth, requireRole(...MANAGER, 'cashier'), ah(async (req, res) => {
   const { q, sort } = req.query;
@@ -77,24 +91,25 @@ router.get('/feedback', requireAuth, ah(async (_req, res) => {
 /** POST /api/customers — create a customer manually. */
 router.post('/', requireAuth, requireRole(...MANAGER, 'cashier'), ah(async (req, res) => {
   const { name, phone, email } = req.body || {};
-  if (!phone && !name) return res.status(400).json({ error: 'Name or phone is required' });
-  if (phone) {
-    const clash = await store.findOneWhere('customers', 'phone', String(phone));
+  const phoneNorm = phone ? normalizePhone(phone) : null;
+  if (!phoneNorm && !name) return res.status(400).json({ error: 'Name or phone is required' });
+  if (phoneNorm) {
+    const clash = await store.findOneWhere('customers', 'phone', phoneNorm);
     if (clash) return res.status(409).json({ error: 'A customer with this phone already exists' });
   }
   const customerId = await store.reserveIds('customers', 1);
-  if (phone && !await unique.claim('customer_phone', String(phone), customerId)) {
+  if (phoneNorm && !await unique.claim('customer_phone', phoneNorm, customerId)) {
     return res.status(409).json({ error: 'A customer with this phone already exists' });
   }
   let customer;
   try {
     customer = await store.setWithId('customers', customerId, {
-      name: name || null, phone: phone || null, email: email || null,
+      name: name || null, phone: phoneNorm, email: email || null,
       loyalty_points: 0, total_orders: 0, total_spent: 0,
       created_at: store.nowISO(), last_order_at: null,
     });
   } catch (e) {
-    if (phone) await unique.release('customer_phone', String(phone), customerId);
+    if (phoneNorm) await unique.release('customer_phone', phoneNorm, customerId);
     throw e;
   }
   await audit(req, 'customer_create', name || phone);
@@ -105,18 +120,20 @@ router.post('/', requireAuth, requireRole(...MANAGER, 'cashier'), ah(async (req,
 router.get('/:id', requireAuth, requireRole(...MANAGER, 'cashier'), ah(async (req, res) => {
   const c = await store.getById('customers', req.params.id);
   if (!c) return res.status(404).json({ error: 'Customer not found' });
-  const [custOrders, feedbackAll, tables, bills] = await Promise.all([
+  const [custOrders, feedbackAll, tables] = await Promise.all([
     store.findWhere('orders', 'customer_id', Number(c.id)),
     store.findWhere('feedback', 'customer_id', Number(c.id)),
     store.list('tables'),
-    store.list('bills'),
   ]);
   const tableById = new Map(tables.map((t) => [Number(t.id), t]));
-  const billForOrder = new Map();
-  for (const b of bills) for (const oid of b.orderIds || []) billForOrder.set(Number(oid), b);
-  const orders = custOrders
-    .sort((a, b) => Number(b.id) - Number(a.id))
-    .slice(0, 100)
+  const recentOrders = custOrders.sort((a, b) => Number(b.id) - Number(a.id)).slice(0, 100);
+  // Bills for just these orders (array-contains), not every bill ever.
+  const billLists = await Promise.all(recentOrders.map((o) => store.findArrayContains('bills', 'orderIds', Number(o.id))));
+  const billForOrder = new Map(recentOrders.map((o, i) => {
+    const arr = billLists[i];
+    return [Number(o.id), arr.length ? arr[arr.length - 1] : null];
+  }));
+  const orders = recentOrders
     .map((o) => {
       const t = o.table_id != null ? tableById.get(Number(o.table_id)) : null;
       const b = billForOrder.get(Number(o.id));
@@ -138,12 +155,16 @@ router.put('/:id', requireAuth, requireRole(...MANAGER, 'cashier'), ah(async (re
   const c = await store.getById('customers', req.params.id);
   if (!c) return res.status(404).json({ error: 'Customer not found' });
   const { name, phone, email } = req.body || {};
-  const newPhone = phone !== undefined ? phone : c.phone;
-  const phoneChanged = String(newPhone || '') !== String(c.phone || '');
+  // Normalised-to-normalised comparison: a formatting-only edit
+  // ('+91 …' -> '98…') is not a change of number, and must not
+  // claim-then-release the very same claim key.
+  const oldPhone = c.phone ? normalizePhone(c.phone) : null;
+  const newPhone = phone !== undefined ? normalizePhone(phone) : oldPhone;
+  const phoneChanged = newPhone !== oldPhone;
   if (newPhone && phoneChanged) {
-    const clash = await store.findOneWhere('customers', 'phone', String(newPhone));
+    const clash = await store.findOneWhere('customers', 'phone', newPhone);
     if (clash && Number(clash.id) !== Number(c.id)) return res.status(409).json({ error: 'Phone already in use' });
-    if (!await unique.claim('customer_phone', String(newPhone), c.id)) {
+    if (!await unique.claim('customer_phone', newPhone, c.id)) {
       return res.status(409).json({ error: 'Phone already in use' });
     }
   }
@@ -155,10 +176,10 @@ router.put('/:id', requireAuth, requireRole(...MANAGER, 'cashier'), ah(async (re
       email: email !== undefined ? email : c.email,
     });
   } catch (e) {
-    if (newPhone && phoneChanged) await unique.release('customer_phone', String(newPhone), c.id);
+    if (newPhone && phoneChanged) await unique.release('customer_phone', newPhone, c.id);
     throw e;
   }
-  if (phoneChanged && c.phone) await unique.release('customer_phone', String(c.phone), c.id);
+  if (phoneChanged && oldPhone) await unique.release('customer_phone', oldPhone, c.id);
   await audit(req, 'customer_update', c.phone || c.name);
   res.json(updated);
 }));
@@ -169,8 +190,20 @@ router.post('/:id/points', requireAuth, requireRole(...MANAGER), ah(async (req, 
   if (!c) return res.status(404).json({ error: 'Customer not found' });
   const delta = Number(req.body.points);
   if (!Number.isInteger(delta) || delta === 0) return res.status(400).json({ error: 'Enter a non-zero whole number of points' });
-  const newPts = Math.max(0, Number(c.loyalty_points) + delta);
-  const updated = await store.update('customers', c.id, { loyalty_points: newPts });
+  // Transactional read-modify-write (like the loyalty credit in billing
+  // finalisation): concurrent adjustments must not lose each other's
+  // updates.
+  let newPts = null;
+  await store.db.runTransaction(async (tx) => {
+    const custRef = store.ref('customers', c.id);
+    const snap = await tx.get(custRef);
+    if (!snap.exists) return;
+    const cur = snap.data() || {};
+    newPts = Math.max(0, Number(cur.loyalty_points || 0) + delta);
+    tx.update(custRef, { loyalty_points: newPts });
+  });
+  if (newPts === null) return res.status(404).json({ error: 'Customer not found' });
+  const updated = { ...c, loyalty_points: newPts };
   await audit(req, 'loyalty_adjust', `${c.phone || c.name}: ${delta > 0 ? '+' : ''}${delta}`);
   if (delta > 0) await notify('loyalty', 'Loyalty points awarded', `${c.name || c.phone} +${delta} points`, { customer_id: c.id });
   res.json(updated);
@@ -183,12 +216,12 @@ router.delete('/:id', requireAuth, requireRole(...MANAGER), ah(async (req, res) 
   const orders = await store.findWhere('orders', 'customer_id', Number(c.id));
   if (orders.length > 0) {
     await store.update('customers', c.id, { name: null, phone: null, email: null, loyalty_points: 0 }, { readBack: false });
-    if (c.phone) await unique.release('customer_phone', String(c.phone), c.id);
+    if (c.phone) await unique.release('customer_phone', normalizePhone(c.phone), c.id);
     await audit(req, 'customer_anonymize', `#${c.id}`);
     return res.json({ message: 'Customer anonymized (order history preserved)' });
   }
   await store.remove('customers', c.id);
-  if (c.phone) await unique.release('customer_phone', String(c.phone), c.id);
+  if (c.phone) await unique.release('customer_phone', normalizePhone(c.phone), c.id);
   await audit(req, 'customer_delete', `#${c.id}`);
   res.json({ message: 'Customer removed' });
 }));
@@ -250,21 +283,28 @@ couponsRouter.put('/:id', requireAuth, requireRole(...MANAGER), ah(async (req, r
   if (!c) return res.status(404).json({ error: 'Coupon not found' });
   const { code, type, value, min_order, max_uses, expires_at, is_active } = req.body || {};
   const codeNorm = code !== undefined ? String(code).trim().toUpperCase() : c.code;
-  const codeChanged = codeNorm !== c.code;
+  // Normalised comparison (a legacy mixed-case stored code is not a change).
+  const codeChanged = codeNorm !== String(c.code || '').trim().toUpperCase();
   if (codeChanged) {
     const clash = await store.findOneWhere('coupons', 'code', codeNorm);
     if (clash && Number(clash.id) !== Number(c.id)) return res.status(409).json({ error: 'Coupon code already exists' });
     if (!await unique.claim('coupon_code', codeNorm, c.id)) return res.status(409).json({ error: 'Coupon code already exists' });
   }
-  const updated = await store.update('coupons', c.id, {
-    code: codeNorm,
-    type: type !== undefined ? type : c.type,
-    value: value !== undefined ? Number(value) : c.value,
-    min_order: min_order !== undefined ? Number(min_order) : c.min_order,
-    max_uses: max_uses !== undefined ? Number(max_uses) : c.max_uses,
-    expires_at: expires_at !== undefined ? expires_at : c.expires_at,
-    is_active: is_active !== undefined ? (is_active ? 1 : 0) : c.is_active,
-  });
+  let updated;
+  try {
+    updated = await store.update('coupons', c.id, {
+      code: codeNorm,
+      type: type !== undefined ? type : c.type,
+      value: value !== undefined ? Number(value) : c.value,
+      min_order: min_order !== undefined ? Number(min_order) : c.min_order,
+      max_uses: max_uses !== undefined ? Number(max_uses) : c.max_uses,
+      expires_at: expires_at !== undefined ? expires_at : c.expires_at,
+      is_active: is_active !== undefined ? (is_active ? 1 : 0) : c.is_active,
+    });
+  } catch (e) {
+    if (codeChanged) await unique.release('coupon_code', codeNorm, c.id);
+    throw e;
+  }
   if (codeChanged) await unique.release('coupon_code', c.code, c.id);
   await audit(req, 'coupon_update', c.code);
   res.json(updated);

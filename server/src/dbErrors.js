@@ -132,6 +132,21 @@ function isDatabaseError(err) {
  * Returns null when the error is not database-related.
  */
 function describeDatabaseError(err) {
+  // "No document to update" is a missing RECORD (concurrent delete, or an
+  // update against a document that was never created), not a missing
+  // database. Mapping it to the NOT_FOUND explanation ("check
+  // FIREBASE_PROJECT_ID") sent operators chasing credentials for what is
+  // really a refresh-and-retry.
+  if (err && /No document to update/i.test(String(err.message || ''))) {
+    return {
+      status: 404,
+      body: {
+        error: 'That record no longer exists. Refresh the page and try again.',
+        code: 'NOT_FOUND',
+        hint: 'The record was deleted, restored over, or never created — this is not a database/credentials problem.',
+      },
+    };
+  }
   if (!isDatabaseError(err)) return null;
   const code = codeName(err) || 'UNKNOWN';
   const info = EXPLAIN[code];

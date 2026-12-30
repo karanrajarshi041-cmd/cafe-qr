@@ -5,7 +5,8 @@ const express = require('express');
 const store = require('../store');
 const { requireAuth, requireRole, audit } = require('../auth');
 const { notify, broadcastOrder, getOrder, getSettings } = require('../util');
-const { recomputeBill } = require('../billingCalc');
+const { recomputeBill, billLockKey } = require('../billingCalc');
+const { withLock } = require('../locks');
 
 const router = express.Router();
 const ah = store.ah;
@@ -143,8 +144,12 @@ router.patch('/:id/status', requireAuth, ah(async (req, res) => {
     const { finalizeIfPaid } = require('./billing'); // late require: billing.js needs this module
     for (const bill of bills) {
       if (bill.status === 'void') continue;
-      const recomputed = await recomputeBill(bill.id);
-      if (finalizeIfPaid) await finalizeIfPaid(recomputed, req.user.id);
+      // Same per-bill lock as pay/refund: recompute + finalise must not
+      // interleave with a payment landing on the same bill.
+      await withLock(billLockKey(bill.id), async () => {
+        const recomputed = await recomputeBill(bill.id);
+        if (finalizeIfPaid) await finalizeIfPaid(recomputed, req.user.id);
+      });
     }
   }
 

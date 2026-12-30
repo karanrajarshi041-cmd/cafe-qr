@@ -61,10 +61,12 @@ async function tableFull(t) {
       items: Array.isArray(o.items) ? o.items.length : 0,
     }));
     if (openOrders.length) {
-      const sessionOrderIds = new Set(openOrders.map((o) => Number(o.id)));
-      const bills = await store.list('bills');
-      const found = bills.find((b) => ['open', 'partially_paid'].includes(b.status)
-        && (b.orderIds || []).some((oid) => sessionOrderIds.has(Number(oid))));
+      // Targeted array-contains lookups for this session's orders instead
+      // of downloading every bill in the database — this runs once per
+      // table on GET /api/tables, so the full scan cost multiplied by the
+      // table count on every dashboard load.
+      const billLists = await Promise.all(openOrders.map((o) => store.findArrayContains('bills', 'orderIds', Number(o.id))));
+      const found = billLists.flat().find((b) => ['open', 'partially_paid'].includes(b.status));
       if (found) openBill = {
         id: found.id, bill_number: found.bill_number, total: found.total, due: found.due, status: found.status,
       };
@@ -201,17 +203,26 @@ router.put('/:id', requireAuth, requireRole(...MANAGER), ah(async (req, res) => 
   const num = table_number !== undefined ? String(table_number).trim() : t.table_number;
   const clash = await store.findOneWhere('tables', 'table_number', num);
   if (clash && Number(clash.id) !== Number(t.id)) return res.status(409).json({ error: 'Table number already exists' });
-  const renamed = String(num) !== String(t.table_number);
+  // Claims are keyed by the normalised (trimmed/lowercased) number, so
+  // "renamed" must compare normalised values: a case-only edit (T1 -> t1)
+  // previously claimed the same key for the same owner and then RELEASED
+  // it as the "old" value, leaving the number unclaimed for a duplicate.
+  const renamed = unique.normalise(num) !== unique.normalise(t.table_number);
   if (renamed && !await unique.claim('table_number', num, t.id)) {
     return res.status(409).json({ error: 'Table number already exists' });
   }
-  await store.update('tables', t.id, {
-    table_number: num,
-    seats: seats !== undefined ? Math.max(1, Number(seats) || 1) : t.seats,
-    area: area !== undefined ? (area || 'Indoor') : t.area,
-    is_active: is_active !== undefined ? (is_active ? 1 : 0) : t.is_active,
-    branch_id: branch_id !== undefined ? (branch_id ? Number(branch_id) : null) : t.branch_id,
-  }, { readBack: false });
+  try {
+    await store.update('tables', t.id, {
+      table_number: num,
+      seats: seats !== undefined ? Math.max(1, Number(seats) || 1) : t.seats,
+      area: area !== undefined ? (area || 'Indoor') : t.area,
+      is_active: is_active !== undefined ? (is_active ? 1 : 0) : t.is_active,
+      branch_id: branch_id !== undefined ? (branch_id ? Number(branch_id) : null) : t.branch_id,
+    }, { readBack: false });
+  } catch (e) {
+    if (renamed) await unique.release('table_number', num, t.id);
+    throw e;
+  }
   if (renamed) await unique.release('table_number', t.table_number, t.id);
   await audit(req, 'table_update', table_number || t.table_number);
   res.json(redactToken(await tableFull(await store.getById('tables', t.id)), req.user));
@@ -356,17 +367,20 @@ router.get('/:id/orders', requireAuth, ah(async (req, res) => {
     const rows = await store.findWhere('orders', 'session_id', Number(session.id));
     current = rows.sort((a, b) => Number(a.id) - Number(b.id));
   }
-  const bills = await store.list('bills');
-  const billForOrder = new Map();
-  for (const b of bills) for (const oid of b.orderIds || []) billForOrder.set(Number(oid), b);
-  const history = (await store.findWhere('orders', 'table_id', Number(t.id)))
+  const historyRaw = (await store.findWhere('orders', 'table_id', Number(t.id)))
     .filter((o) => o.session_id == null || Number(o.session_id) !== Number(session ? session.id : -1))
     .sort((a, b) => Number(b.id) - Number(a.id))
-    .slice(0, 25)
-    .map((o) => {
-      const b = billForOrder.get(Number(o.id));
-      return { ...o, bill_number: b ? b.bill_number : null, bill_status: b ? b.status : null };
-    });
+    .slice(0, 25);
+  // Bills for just these 25 orders (array-contains), not every bill ever.
+  const billLists = await Promise.all(historyRaw.map((o) => store.findArrayContains('bills', 'orderIds', Number(o.id))));
+  const billForOrder = new Map(historyRaw.map((o, i) => {
+    const arr = billLists[i];
+    return [Number(o.id), arr.length ? arr[arr.length - 1] : null];
+  }));
+  const history = historyRaw.map((o) => {
+    const b = billForOrder.get(Number(o.id));
+    return { ...o, bill_number: b ? b.bill_number : null, bill_status: b ? b.status : null };
+  });
   res.json({ table: redactToken(await tableFull(t), req.user), current, history });
 }));
 
@@ -377,10 +391,8 @@ router.post('/:id/reset', requireAuth, requireRole(...MANAGER, 'cashier'), ah(as
   const session = await findOpenSession(t.id);
   if (!session) return res.status(400).json({ error: 'This table has no open session' });
   const sessionOrders = await store.findWhere('orders', 'session_id', Number(session.id));
-  const sessionOrderIds = new Set(sessionOrders.map((o) => Number(o.id)));
-  const bills = await store.list('bills');
-  const openBill = bills.find((b) => ['open', 'partially_paid'].includes(b.status)
-    && (b.orderIds || []).some((oid) => sessionOrderIds.has(Number(oid))));
+  const billLists = await Promise.all(sessionOrders.map((o) => store.findArrayContains('bills', 'orderIds', Number(o.id))));
+  const openBill = billLists.flat().find((b) => ['open', 'partially_paid'].includes(b.status));
   if (openBill) return res.status(400).json({ error: `Bill ${openBill.bill_number} is still open (due ₹${openBill.due}) — settle it first` });
   const activeOrders = sessionOrders.filter((o) => !['completed', 'cancelled'].includes(o.status)).length;
   if (activeOrders > 0 && !(req.body && req.body.force)) {
@@ -410,8 +422,8 @@ router.post('/:id/transfer', requireAuth, requireRole(...MANAGER, 'waiter'), ah(
   ];
   const sessionOrders = await store.findWhere('orders', 'session_id', Number(session.id));
   for (const o of sessionOrders) writes.push({ type: 'update', ref: store.ref('orders', o.id), data: { table_id: to.id } });
-  const bills = await store.list('bills');
-  for (const b of bills.filter((x) => Number(x.session_id) === Number(session.id) && ['open', 'partially_paid'].includes(x.status))) {
+  const bills = await store.findWhere('bills', 'session_id', Number(session.id));
+  for (const b of bills.filter((x) => ['open', 'partially_paid'].includes(x.status))) {
     writes.push({ type: 'update', ref: store.ref('bills', b.id), data: { table_id: to.id } });
   }
   await store.commitWrites(writes);

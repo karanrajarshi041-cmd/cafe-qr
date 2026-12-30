@@ -102,15 +102,27 @@ async function getOpenSession(tableId) {
   const sessionId = await store.reserveIds('table_sessions', 1);
   const claimed = await unique.claim('table_session', numericTableId, sessionId);
   if (!claimed) {
-    // Somebody else won the race: use their session. Retry briefly because the
-    // winner claims first and writes the document right after.
-    for (let attempt = 0; attempt < 5; attempt += 1) {
+    // Somebody else won the race: use their session. Poll for up to ~3s —
+    // the winner claims first and writes its document right after, and on
+    // a slow/cold Firestore that write can take far longer than the old
+    // 5x40ms budget. Stealing the claim early produced TWO open sessions
+    // for one table (both writers then wrote their documents).
+    const deadline = Date.now() + 3000;
+    while (Date.now() < deadline) {
       const winner = await findOpenSession(numericTableId);
       if (winner) return winner;
-      await new Promise((resolve) => setTimeout(resolve, 40));
+      await new Promise((resolve) => setTimeout(resolve, 50));
     }
-    // Claim holder vanished without writing (crashed / deleted). Take the
-    // claim over so the table is not stuck without a session for ever.
+    // No session appeared. Only take the claim over if it is not fresh:
+    // a fresh claim may still be an in-flight winner whose write is slow.
+    // Fail this request instead — the caller's retry finds (or heals) it.
+    const claimDoc = await store.getById('unique_keys', unique.claimId('table_session', numericTableId)).catch(() => null);
+    const created = claimDoc ? store.toDate(claimDoc.created_at) : null;
+    const claimAgeMs = created ? Date.now() - created.getTime() : Infinity;
+    if (claimDoc && claimAgeMs < 10000) {
+      throw new Error('Could not open a table session, please try again');
+    }
+    // Claim holder vanished without writing (crashed / deleted / reset).
     await unique.forceRelease('table_session', numericTableId);
     if (!await unique.claim('table_session', numericTableId, sessionId)) {
       throw new Error('Could not open a table session, please try again');

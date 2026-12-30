@@ -144,6 +144,12 @@ async function main() {
   for (const c of counters) {
     if (c.name === 'order' || c.name === 'bill') await store.setNumberCounter(c.name, Number(c.value) || 0);
   }
+  // The import writes documents directly, bypassing the claim-first create
+  // paths — rebuild unique_keys from the imported data so emails, table
+  // numbers, coupon codes, phones, open sessions and bill->order links
+  // are protected exactly as if they had been created through the API.
+  const unique = require('./unique');
+  await unique.rebuildClaimsFromDb();
   console.log('\n✅ Import complete. Start the server and sign in with your existing accounts.');
 }
 

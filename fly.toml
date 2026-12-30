@@ -1,18 +1,21 @@
 # Fly.io deployment for Cafe QR
 #   fly launch   (first time, or just `fly deploy` if already configured)
 #   fly deploy
+#   fly secrets set GOOGLE_APPLICATION_CREDENTIALS_JSON=... JWT_SECRET=... (required)
 #
 # The app reads process.env.PORT, so we pin internal_port to 3001 and let Fly
-# set PORT at runtime. The Dockerfile installs Node 22 and launches the server
-# with --experimental-sqlite (needed by Node's built-in node:sqlite).
+# set PORT at runtime. The Dockerfile installs Node 22 (no native modules,
+# no --experimental-sqlite in the runtime image).
 #
 # ---------------------------------------------------------------------------
-# ONE-TIME SETUP — persistent volume (required once, before first deploy):
-#   fly volumes create cafe_data --size 1 -r iad
-# The volume is mounted at /data and holds the SQLite database + uploads, so
-# data survives restarts and redeploys instead of resetting to the seed DB.
-# On first boot against an empty volume the server copies the committed seed
-# database (see ensureDatabaseFile in server/src/db.js).
+# DATABASE: Cloud Firestore via the Firebase Admin SDK — there is NO
+# SQLite database on Fly any more (the old server/src/db.js and its
+# volume-based cafe.db are gone; see DATABASE-AUDIT.md). Older versions of
+# this file required a `cafe_data` volume for the database; that is no
+# longer true. The volume below now only persists the local-disk *upload
+# fallback* (uploads prefer Firebase Storage and work without it), and
+# `server/data/cafe.db` in the image is only the one-off legacy import
+# source for `npm run migrate:sqlite`.
 # ---------------------------------------------------------------------------
 app = "cafe-qr"
 primary_region = "iad"
@@ -23,8 +26,8 @@ primary_region = "iad"
 [env]
   NODE_ENV = "production"
   PORT = "3001"
-  # Persist database + uploads on the Fly volume (see [mounts] below).
-  DATA_DIR = "/data"
+  # Local-disk upload fallback lives on the volume (see [mounts] below).
+  # (DATA_DIR was removed — nothing reads it since the Firestore migration.)
   UPLOAD_DIR = "/data/uploads"
 
 [http_service]
@@ -32,7 +35,8 @@ primary_region = "iad"
   force_https = true
   # Keep the machine awake: never auto-stop, always keep 1 running. This
   # prevents the "site is down / takes a minute to load" cold-start after
-  # idle periods. (SQLite needs a single-writer machine anyway.)
+  # idle periods. (Single machine is also required by Socket.IO rooms and
+  # the per-bill in-process locks — see server/src/locks.js.)
   auto_stop_machines = false
   auto_start_machines = true
   min_machines_running = 1

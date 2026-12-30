@@ -10,6 +10,7 @@
  * untouched, so resetting keeps the cafe's real configuration intact.
  */
 const store = require('./store');
+const unique = require('./unique');
 
 const rand = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
 const pick = (arr) => arr[rand(0, arr.length - 1)];
@@ -68,6 +69,9 @@ async function generateDemoData({ dishes, tables, waiters = [], includeReservati
     });
     customerIds.push(c.id);
     customerName[c.id] = name;
+    // Same claim the live paths take — demo customers must not be
+    // re-creatable as duplicates by a real order with the same phone.
+    await unique.claim('customer_phone', phone, c.id);
   }
 
   /* ------------------------- Historical orders (30 days) ------------------------ */
@@ -160,6 +164,9 @@ async function generateDemoData({ dishes, tables, waiters = [], includeReservati
     });
     for (const o of orderList) {
       if (o.status !== 'completed') await store.update('orders', o.id, { status: 'completed' }, { readBack: false });
+      // Claim the order for this bill, exactly like POST /api/bills does,
+      // so the demo bills participate in the double-billing protection.
+      await unique.claim('bill_order', o.id, bill.id);
     }
     const m = pick(METHODS);
     await store.add('payments', {
@@ -225,6 +232,10 @@ async function generateDemoData({ dishes, tables, waiters = [], includeReservati
     const session = await store.add('table_sessions', {
       table_id: tableId, status: 'open', opened_at: store.nowISO(), closed_at: null,
     });
+    // Claim the table's one open session, like getOpenSession does —
+    // without it, closeSession() could not release the claim and a real
+    // order after the demo session closed hit a stale lock.
+    await unique.claim('table_session', tableId, session.id);
     await store.update('tables', tableId, { status: 'occupied' }, { readBack: false });
     return session.id;
   }
@@ -289,7 +300,7 @@ async function generateDemoData({ dishes, tables, waiters = [], includeReservati
     const service = money(taxable * 0.05);
     const raw = money(taxable + tax + service);
     const total = Math.round(raw);
-    await store.add('bills', {
+    const liveBill = await store.add('bills', {
       bill_number: billNumber,
       table_id: t2.id, session_id: s2, status: 'open',
       orderIds: [Number(oA.id), Number(oB.id)],
@@ -302,6 +313,8 @@ async function generateDemoData({ dishes, tables, waiters = [], includeReservati
       updated_at: iso(new Date(nowDate.getTime() - 6 * 60000)),
       closed_at: null,
     });
+    await unique.claim('bill_order', oA.id, liveBill.id);
+    await unique.claim('bill_order', oB.id, liveBill.id);
   }
 
   /* -------------------------------- Feedback -------------------------------- */
@@ -326,7 +339,7 @@ async function generateDemoData({ dishes, tables, waiters = [], includeReservati
       created_at: iso(when),
     });
   }
-  let fbCount = (await store.list('feedback')).length;
+  let fbCount = await store.countCollection('feedback');
   if (fbCount < 3) {
     for (let i = 0; i < 3; i++) {
       await store.add('feedback', {
@@ -338,7 +351,7 @@ async function generateDemoData({ dishes, tables, waiters = [], includeReservati
         created_at: store.nowISO(),
       });
     }
-    fbCount = (await store.list('feedback')).length;
+    fbCount = await store.countCollection('feedback');
   }
 
   /* ------------------------------ Notifications ------------------------------ */
@@ -404,7 +417,7 @@ async function generateDemoData({ dishes, tables, waiters = [], includeReservati
     bills: billSeq,
     payments: billSeq,
     feedback: fbCount,
-    notifications: (await store.list('notifications')).length,
+    notifications: await store.countCollection('notifications'),
   };
 }
 
@@ -442,8 +455,15 @@ async function resetDemoData() {
   for (const name of ['refunds', 'payments', 'bills', 'feedback', 'orders', 'customers', 'notifications', 'table_sessions']) {
     await store.deleteAll(name);
   }
-  try { await store.setNumberCounter('order', 0); } catch (_) {}
-  try { await store.setNumberCounter('bill', 0); } catch (_) {}
+  // The wiped documents owned unique claims (bill_order, table_session,
+  // customer_phone). Drop those claims with their owners, or the values
+  // stay locked to deleted bills/sessions/customers. Number counters are
+  // deliberately NOT reset to 0 any more: doing so (plus the demo's local
+  // sequence being written back at the end) could move ORD-/INV- counters
+  // backwards underneath orders placed during/after the reset.
+  const staleKeys = (await store.list('unique_keys'))
+    .filter((k) => ['bill_order', 'table_session', 'customer_phone'].includes(k.scope));
+  await Promise.all(staleKeys.map((k) => store.remove('unique_keys', k.id)));
   for (const t of sortedTables) {
     await store.update('tables', t.id, { status: 'available' }, { readBack: false });
   }

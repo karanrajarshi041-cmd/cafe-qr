@@ -1,12 +1,14 @@
 -- ============================================================================
 --  Smart Cafe Table QR Menu & Ordering Management System
---  PostgreSQL schema (production reference)
+--  PostgreSQL schema — LEGACY REFERENCE ONLY, NOT USED BY THE APP
 -- ============================================================================
---  NOTE ON THE APP DATA LAYER:
---  The shipped application uses SQLite (better-sqlite3) for zero-config local
---  runs. To run on PostgreSQL you must (1) apply this schema, (2) install `pg`,
---  and (3) adapt server/src/db.js to a pg pool (all SQL in routes is standard
---  apart from SQLite-only functions such as datetime('now'), date(), json…).
+--  WARNING (database audit, 2026-12-30): the shipped application does NOT
+--  use PostgreSQL or SQLite any more. Its database is Cloud Firestore
+--  (server/src/store.js + unique.js); there is no db.js and no SQLAlchemy-
+--  style layer to adapt. This file (and schema.sqlite.sql) is kept only as
+--  a record of the pre-Firestore relational design. Do not deploy against
+--  it expecting the app to connect — for the live data model, read
+--  server/src/store.js (COLLECTIONS) and the DATABASE-AUDIT.md report.
 --  Timestamps below use TIMESTAMPTZ (UTC) — the API always returns UTC and the
 --  frontend renders them in the browser's local timezone.
 -- ============================================================================

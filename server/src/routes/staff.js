@@ -101,7 +101,10 @@ router.put('/:id', requireAuth, requireRole(...OWNER_ROLES), ah(async (req, res)
   if (password && String(password).length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters' });
 
   const emailNorm = email !== undefined ? String(email).trim().toLowerCase() : user.email;
-  const emailChanged = emailNorm !== user.email;
+  // Compare normalised-to-normalised: a legacy mixed-case stored email must
+  // not look "changed" (claim + release of the same normalised key would
+  // delete the claim the update just made).
+  const emailChanged = emailNorm !== String(user.email || '').trim().toLowerCase();
   if (emailChanged) {
     const clash = await store.findOneWhere('users', 'email', emailNorm);
     if (clash && Number(clash.id) !== Number(user.id)) return res.status(409).json({ error: 'Email already in use' });
@@ -156,7 +159,17 @@ router.delete('/:id', requireAuth, requireRole('owner', 'super_admin'), ah(async
 /** GET /api/staff/activity — activity/audit log. */
 router.get('/activity', requireAuth, requireRole(...OWNER_ROLES), ah(async (req, res) => {
   const { limit, user_id, q } = req.query;
-  let rows = user_id ? await store.findWhere('activity_logs', 'user_id', Number(user_id)) : await store.list('activity_logs');
+  const effectiveLimit = Math.min(500, Number(limit) || 200);
+  // Bounded in the database (newest first). Only the free-text search
+  // falls back to listing — it has to scan details either way.
+  let rows;
+  if (user_id) {
+    rows = await store.findWhere('activity_logs', 'user_id', Number(user_id), { orderByField: 'id', orderDirection: 'desc', limit: effectiveLimit });
+  } else if (!q) {
+    rows = await store.queryRange('activity_logs', null, null, null, { orderByField: 'id', orderDirection: 'desc', limit: effectiveLimit });
+  } else {
+    rows = await store.list('activity_logs');
+  }
   const users = byId(await store.list('users'));
   if (q) {
     const needle = String(q).toLowerCase();
@@ -204,10 +217,23 @@ router.post('/:id/attendance', requireAuth, ah(async (req, res) => {
   if (action === 'in') {
     if (row && row.check_in) return res.status(400).json({ error: 'Already checked in today' });
     if (row) await store.update('attendance', row.id, { check_in: store.nowISO(), status: 'present' });
-    else await store.add('attendance', {
-      user_id: user.id, check_in: store.nowISO(), check_out: null,
-      status: 'present', day: today, created_at: store.nowISO(),
-    });
+    else {
+      // One claim per (user, day): concurrent check-ins used to both pass
+      // the "no row yet" check and create duplicate attendance rows.
+      const attendanceId = await store.reserveIds('attendance', 1);
+      if (!await unique.claim('attendance_user_day', `${user.id}:${today}`, attendanceId)) {
+        return res.status(400).json({ error: 'Already checked in today' });
+      }
+      try {
+        await store.setWithId('attendance', attendanceId, {
+          user_id: user.id, check_in: store.nowISO(), check_out: null,
+          status: 'present', day: today, created_at: store.nowISO(),
+        });
+      } catch (e) {
+        await unique.release('attendance_user_day', `${user.id}:${today}`, attendanceId);
+        throw e;
+      }
+    }
     await audit(req, 'attendance_in', user.name);
     return res.json({ message: `${user.name} checked in` });
   }
@@ -233,8 +259,9 @@ router.get('/:id/performance', requireAuth, requireRole(...OWNER_ROLES), ah(asyn
     revenue: orders.filter((o) => o.status === 'completed').reduce((s, o) => s + Number(o.total), 0),
   };
   const orderIds = new Set(orders.map((o) => Number(o.id)));
-  const allFeedback = await store.list('feedback');
-  const mine = allFeedback.filter((f) => f.order_id != null && orderIds.has(Number(f.order_id)));
+  // Feedback for just this waiter's orders, not every review in the cafe.
+  const feedbackLists = await Promise.all([...orderIds].map((oid) => store.findWhere('feedback', 'order_id', oid)));
+  const mine = feedbackLists.flat().filter((f) => f.order_id != null);
   const avgRating = {
     avg_rating: mine.length ? Math.round((mine.reduce((s, f) => s + Number(f.rating), 0) / mine.length) * 100) / 100 : null,
     reviews: mine.length,

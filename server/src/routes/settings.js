@@ -13,6 +13,8 @@ const { requireAuth, requireRole, audit, invalidateUserCache } = require('../aut
 const { getSettings, invalidateSettings, notify, getIO } = require('../util');
 const { invalidateMenuCache } = require('./public');
 const { resetDemoData } = require('../demoData');
+const unique = require('../unique');
+const { invalidateRecipeCache } = require('./orders');
 
 const router = express.Router();
 const ah = store.ah;
@@ -57,6 +59,10 @@ router.put('/', requireAuth, requireRole(...OWNER), ah(async (req, res) => {
   if (body.logo !== undefined) patch.logo = body.logo;
   if (!Object.keys(patch).length) return res.status(400).json({ error: 'No changes provided' });
   patch.updated_at = store.nowISO();
+  // Firestore update() on a missing document throws NOT_FOUND — on a fresh
+  // database (settings never read/seeded yet) the first PUT used to 500
+  // with a misleading "database not found". Ensure the singleton exists.
+  await getSettings();
   await store.update('settings', 1, patch, { readBack: false });
   invalidateSettings();
   await audit(req, 'settings_update', Object.keys(body).join(', '));
@@ -68,6 +74,7 @@ router.post('/logo', requireAuth, requireRole(...OWNER), logoUpload.single('logo
   if (!req.file) return res.status(400).json({ error: 'No image uploaded' });
   const filename = `logo-${Date.now()}${path.extname(req.file.originalname) || '.png'}`;
   const url = await store.uploadBuffer(req.file.buffer, filename, req.file.mimetype);
+  await getSettings(); // ensure the singleton document exists (see PUT /)
   await store.update('settings', 1, { logo: url, updated_at: store.nowISO() }, { readBack: false });
   invalidateSettings();
   await audit(req, 'logo_upload', url);
@@ -227,9 +234,15 @@ router.post('/system/restore', requireAuth, requireRole('super_admin'), (req, re
         const maxId = cols[name].reduce((m, d) => Math.max(m, Number(d.id) || 0), 0);
         if (maxId > 0) await store.setEntityCounter(name, maxId);
       }
+      // Backups exclude unique_keys (derived state). Rebuild them from the
+      // restored documents and drop claims belonging to the pre-restore
+      // data — stale claims otherwise block emails/table numbers/coupon
+      // codes that no longer exist, forever.
+      await unique.rebuildClaimsFromDb();
       invalidateSettings();
       invalidateUserCache();
       invalidateMenuCache();
+      invalidateRecipeCache();
       await audit(req, 'database_restore', 'Backup restored');
       await notify('system', 'Database restored', 'A backup was restored by ' + req.user.name, null);
       res.json({ message: 'Database restored successfully', settings: await getSettings() });

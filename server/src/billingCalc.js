@@ -11,6 +11,13 @@
  */
 const store = require('./store');
 const { getSettings, money } = require('./util');
+const { withLock } = require('./locks');
+
+/** Lock key for everything that reads/writes one bill's money state. */
+const billLockKey = (billId) => {
+  const n = Number(billId);
+  return `bill:${Number.isFinite(n) ? n : billId}`;
+};
 
 /** Refunds belonging to a bill (by bill_id, or by one of its payments). */
 async function refundsForBill(billId, payments) {
@@ -120,8 +127,19 @@ function computeBillTotals({ orders = [], discountCode = null, coupon = null, se
 /**
  * Recompute a bill from its orders + payments and persist it.
  * Cancelled orders are ignored and duplicate order ids are counted once.
+ *
+ * The public `recomputeBill` serialises per bill: totals are a
+ * read-modify-write cache, and two concurrent recomputes (e.g. a payment
+ * and an order cancellation landing together) used to let the staler
+ * snapshot overwrite the fresher one, leaving the bill showing money due
+ * that had already been paid (or vice versa). Callers that already hold
+ * the bill lock (pay/refund/discount/merge handlers) re-enter freely.
  */
-async function recomputeBill(billId) {
+function recomputeBill(billId) {
+  return withLock(billLockKey(billId), () => recomputeBillLocked(billId));
+}
+
+async function recomputeBillLocked(billId) {
   const bill = await store.getById('bills', billId);
   if (!bill) return null;
   const settings = await getSettings();
@@ -151,5 +169,5 @@ async function recomputeBill(billId) {
 
 module.exports = {
   refundsForBill, uniqueOrderIds, manualDiscountAmount, couponDiscountAmount,
-  computeBillTotals, recomputeBill,
+  computeBillTotals, recomputeBill, recomputeBillLocked, billLockKey,
 };

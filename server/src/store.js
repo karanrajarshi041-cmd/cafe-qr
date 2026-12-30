@@ -112,11 +112,24 @@ async function reserveIds(collection, count = 1) {
   });
 }
 
+/**
+ * Raise an entity-id counter to at least `value`, transactionally.
+ * The old read-then-set version could move the counter BACKWARDS: it read
+ * the current value, concurrent creates pushed it higher, then the stale
+ * writer overwrote it with its lower target — and the next creates reused
+ * ids that already existed, silently overwriting those documents
+ * (restore/import bump counters per collection after writing, exactly
+ * while the live server may be creating records).
+ */
 async function setEntityCounter(collection, value) {
-  const current = await getEntityCounter(collection);
-  if (Number(value) > current) {
-    await ref('counters', `id_${collection}`).set({ name: `id_${collection}`, value: Number(value) });
-  }
+  const target = Number(value) || 0;
+  if (!(target > 0)) return;
+  const counterRef = ref('counters', `id_${collection}`);
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(counterRef);
+    const current = snap.exists ? Number(snap.data().value || 0) : 0;
+    if (target > current) tx.set(counterRef, { name: `id_${collection}`, value: target });
+  });
 }
 
 async function getEntityCounter(collection) {
@@ -141,8 +154,24 @@ async function nextNumber(kind, prefix, width = 4) {
   return `${prefix}-${String(value).padStart(width, '0')}`;
 }
 
+/**
+ * Raise a document-number counter (ORD-/INV-) to at least `value`.
+ * Raise-only and transactional, for the same reason as setEntityCounter:
+ * resetting it backwards (demo-data regeneration used to set it to the
+ * demo sequence unconditionally) made the next real order reuse a number
+ * that already existed. Demo numbers are generated from a local sequence
+ * and the demo collections are wiped first, so keeping the counter high
+ * is both safe and collision-free.
+ */
 async function setNumberCounter(kind, value) {
-  await ref('counters', `num_${kind}`).set({ name: `num_${kind}`, value: Number(value) });
+  const target = Number(value) || 0;
+  if (!(target > 0)) return;
+  const counterRef = ref('counters', `num_${kind}`);
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(counterRef);
+    const current = snap.exists ? Number(snap.data().value || 0) : 0;
+    if (target > current) tx.set(counterRef, { name: `num_${kind}`, value: target });
+  });
 }
 
 async function getNumberCounter(kind) {
@@ -201,10 +230,20 @@ async function list(collection) {
   return sortByIdAsc(snap.docs.map(parseSnap).filter(Boolean));
 }
 
-/** Documents where field == value (single-field equality, no composite index needed). */
-async function findWhere(collection, field, value) {
-  const snap = await col(collection).where(field, '==', value).get();
-  return sortByIdAsc(snap.docs.map(parseSnap).filter(Boolean));
+/**
+ * Documents where field == value (single-field equality, no composite index needed).
+ * Optional orderBy/limit are applied by Firestore (on the same field, so
+ * still no composite index) — callers that sliced in memory after
+ * downloading every match use them to bound reads. When orderBy is given
+ * the query order is preserved instead of re-sorting by id.
+ */
+async function findWhere(collection, field, value, opts = {}) {
+  let q = col(collection).where(field, '==', value);
+  if (opts.orderByField) q = q.orderBy(opts.orderByField, opts.orderDirection || 'asc');
+  if (opts.limit) q = q.limit(opts.limit);
+  const snap = await q.get();
+  const rows = snap.docs.map(parseSnap).filter(Boolean);
+  return opts.orderByField ? rows : sortByIdAsc(rows);
 }
 
 async function findOneWhere(collection, field, value) {

@@ -10,7 +10,8 @@ const unique = require('../unique');
 const { requireAuth, requireRole, audit } = require('../auth');
 const { notify, getSettings, closeSession, refreshTableStatus, money, broadcastOrder } = require('../util');
 const { deductInventory } = require('./orders');
-const { recomputeBill, refundsForBill, uniqueOrderIds } = require('../billingCalc');
+const { recomputeBill, refundsForBill, uniqueOrderIds, billLockKey } = require('../billingCalc');
+const { withLock } = require('../locks');
 
 const router = express.Router();
 const ah = store.ah;
@@ -47,22 +48,30 @@ async function billFull(id) {
 }
 
 /**
- * orderId -> bill, for every bill in one of `statuses`.
- * Used to spot orders that are already on an open bill (return that bill) or
- * on a paid one (refuse to bill them again).
+ * orderId -> bill for the GIVEN order ids only, via each bill's `orderIds`
+ * array (array-contains). Used to spot orders that are already on an open
+ * bill (return that bill) or on a paid one (refuse to bill them again).
+ *
+ * This used to download EVERY bill ever written to answer the question —
+ * several times per create/merge request — which is how a quiet afternoon
+ * burned the daily Firestore read quota. An order can appear in many
+ * bills' arrays over its life (voided/re-billed), but only a handful
+ * match any one order id, so targeted lookups return the same answer.
  */
-async function billOrderMap(statuses = ['open', 'partially_paid'], excludeBillId = null) {
-  const bills = await store.list('bills');
+async function billsForOrders(orderIds, statuses = ['open', 'partially_paid']) {
+  const ids = uniqueOrderIds(orderIds);
+  const lists = await Promise.all(ids.map((oid) => store.findArrayContains('bills', 'orderIds', oid)));
   const map = new Map(); // orderId -> bill
-  for (const b of bills) {
-    if (!statuses.includes(b.status)) continue;
-    if (excludeBillId != null && Number(b.id) === Number(excludeBillId)) continue;
-    for (const oid of Array.isArray(b.orderIds) ? b.orderIds : []) map.set(Number(oid), b);
+  for (const arr of lists) {
+    for (const b of arr) {
+      if (!statuses.includes(b.status)) continue;
+      for (const oid of uniqueOrderIds(b.orderIds)) {
+        if (!map.has(Number(oid))) map.set(Number(oid), b);
+      }
+    }
   }
   return map;
 }
-
-const openBillOrderMap = (excludeBillId = null) => billOrderMap(['open', 'partially_paid'], excludeBillId);
 
 /* ------------------------------- Queries ------------------------------- */
 
@@ -145,11 +154,12 @@ router.get('/', requireAuth, ah(async (req, res) => {
   // are present; unfiltered listing only when no filters are given.
   let rows;
   if (status && status !== 'all') {
-    rows = await store.findWhere('bills', 'status', status);
+    // Newest 400 reached in the database, not downloaded-then-sliced.
+    rows = await store.findWhere('bills', 'status', status, { orderByField: 'id', orderDirection: 'desc', limit: 400 });
   } else if (from || to) {
     rows = await store.queryRange('bills', 'created_at', from || null, to ? nextDay(to) : null);
   } else {
-    rows = await store.list('bills');
+    rows = await store.queryRange('bills', null, null, null, { orderByField: 'id', orderDirection: 'desc', limit: 400 });
   }
   if (from) rows = rows.filter((b) => store.datePart(b.created_at) >= from);
   if (to) rows = rows.filter((b) => store.datePart(b.created_at) <= to);
@@ -295,11 +305,12 @@ router.post('/', requireAuth, requireRole(...BILLER_ROLES), ah(async (req, res) 
     const byId = new Map(found.map((o) => [Number(o.id), o]));
     orders = ids.map((id) => byId.get(id)).filter(Boolean);
   } else if (table_id) {
-    const openMap = await openBillOrderMap();
     const tableOrders = await store.findWhere('orders', 'table_id', Number(table_id));
-    orders = tableOrders
-      .filter((o) => !['cancelled', 'completed'].includes(o.status) && !openMap.has(Number(o.id)))
+    const candidates = tableOrders
+      .filter((o) => !['cancelled', 'completed'].includes(o.status))
       .sort((a, b) => Number(a.id) - Number(b.id));
+    const openMap = await billsForOrders(candidates.map((o) => o.id), ['open', 'partially_paid']);
+    orders = candidates.filter((o) => !openMap.has(Number(o.id)));
     if (!orders.length) return res.status(400).json({ error: 'No open orders to bill for this table' });
   } else {
     return res.status(400).json({ error: 'table_id or order_ids is required' });
@@ -320,13 +331,13 @@ router.post('/', requireAuth, requireRole(...BILLER_ROLES), ah(async (req, res) 
   if (orders.some((o) => Number(o.table_id) !== Number(tableId))) return res.status(400).json({ error: 'Orders must belong to the same table to merge' });
 
   // Any order already on an open bill -> that bill IS the bill for this table.
-  const openMap = await openBillOrderMap();
+  const openMap = await billsForOrders(orders.map((o) => o.id), ['open', 'partially_paid']);
   for (const o of orders) {
     const existing = openMap.get(Number(o.id));
     if (existing) return res.json(await billFull(existing.id));
   }
   // Any order on a PAID bill must never be billed a second time.
-  const paidMap = await billOrderMap(['paid']);
+  const paidMap = await billsForOrders(orders.map((o) => o.id), ['paid']);
   for (const o of orders) {
     const paidBill = paidMap.get(Number(o.id));
     if (paidBill) {
@@ -341,7 +352,7 @@ router.post('/', requireAuth, requireRole(...BILLER_ROLES), ah(async (req, res) 
   const claimed = await unique.claimAll('bill_order', orders.map((o) => o.id), billId);
   if (!claimed.ok) {
     // Somebody else billed one of these orders a moment ago.
-    const winner = (await billOrderMap(['open', 'partially_paid', 'paid'])).get(Number(claimed.value));
+    const winner = (await billsForOrders([claimed.value], ['open', 'partially_paid', 'paid'])).get(Number(claimed.value));
     if (winner && winner.status !== 'paid') return res.json(await billFull(winner.id));
     return res.status(409).json({
       error: winner ? `Order is already on paid bill ${winner.bill_number}` : 'Those orders are already being billed',
@@ -382,22 +393,27 @@ router.post('/', requireAuth, requireRole(...BILLER_ROLES), ah(async (req, res) 
 
 /** POST /api/bills/:id/orders — merge more orders from the same table into this bill. */
 router.post('/:id/orders', requireAuth, requireRole(...BILLER_ROLES), ah(async (req, res) => {
+  // Held under the per-bill lock: two merges computed their new orderIds
+  // from the same snapshot and the later write silently dropped the
+  // earlier merge (whose claims stayed held by this bill forever).
+  await withLock(billLockKey(req.params.id), async () => {
   const bill = await store.getById('bills', req.params.id);
   if (!bill) return res.status(404).json({ error: 'Bill not found' });
   if (!['open', 'partially_paid'].includes(bill.status)) return res.status(400).json({ error: 'Only open bills can receive more orders' });
   const { order_ids } = req.body || {};
   if (!Array.isArray(order_ids) || !order_ids.length) return res.status(400).json({ error: 'order_ids required' });
-  const openMap = await openBillOrderMap(bill.id);
-  const paidMap = await billOrderMap(['paid'], bill.id);
+  const requestedIds = uniqueOrderIds(order_ids);
+  const openMap = await billsForOrders(requestedIds, ['open', 'partially_paid']);
+  const paidMap = await billsForOrders(requestedIds, ['paid']);
   const orderIds = new Set((bill.orderIds || []).map(Number));
   const newlyAdded = [];
-  for (const rawId of uniqueOrderIds(order_ids)) {
+  for (const rawId of requestedIds) {
     const o = await store.getById('orders', Number(rawId));
     if (!o || o.status === 'cancelled') continue;
     if (Number(o.table_id) !== Number(bill.table_id)) return res.status(400).json({ error: 'Only orders from the same table can be merged' });
     if (o.status === 'completed') return res.status(400).json({ error: `Order #${o.order_number} is already completed/paid` });
     const inOther = openMap.get(Number(o.id));
-    if (inOther) return res.status(400).json({ error: `Order #${o.order_number} is already on another open bill` });
+    if (inOther && Number(inOther.id) !== Number(bill.id)) return res.status(400).json({ error: `Order #${o.order_number} is already on another open bill` });
     const onPaid = paidMap.get(Number(o.id));
     if (onPaid) return res.status(400).json({ error: `Order #${o.order_number} is already on paid bill ${onPaid.bill_number}` });
     if (!orderIds.has(Number(o.id))) { orderIds.add(Number(o.id)); newlyAdded.push(Number(o.id)); }
@@ -409,15 +425,23 @@ router.post('/:id/orders', requireAuth, requireRole(...BILLER_ROLES), ah(async (
   if (!claimed.ok) {
     return res.status(409).json({ error: 'One of those orders is already being billed somewhere else' });
   }
-  await store.update('bills', bill.id, { orderIds: [...orderIds], updated_at: store.nowISO() }, { readBack: false });
+  try {
+    await store.update('bills', bill.id, { orderIds: [...orderIds], updated_at: store.nowISO() }, { readBack: false });
+  } catch (e) {
+    // The bill does not hold these orders — do not leave them claimed.
+    await unique.releaseAll('bill_order', newlyAdded, bill.id);
+    throw e;
+  }
   const updated = await recomputeBill(bill.id);
   await finalizeIfPaid(updated, req.user.id);
   await audit(req, 'bill_merge', `${bill.bill_number} += ${newlyAdded.length} order(s)`);
   res.json({ ...(await billFull(bill.id)), message: `${newlyAdded.length} order(s) merged` });
+  });
 }));
 
 /** POST /api/bills/:id/discount — apply a coupon code or manual discount (manager+ for manual). */
 router.post('/:id/discount', requireAuth, requireRole(...BILLER_ROLES), ah(async (req, res) => {
+  await withLock(billLockKey(req.params.id), async () => {
   const bill = await store.getById('bills', req.params.id);
   if (!bill) return res.status(404).json({ error: 'Bill not found' });
   if (!['open', 'partially_paid'].includes(bill.status)) return res.status(400).json({ error: 'This bill is already paid' });
@@ -431,12 +455,12 @@ router.post('/:id/discount', requireAuth, requireRole(...BILLER_ROLES), ah(async
   }
 
   async function billSubtotal() {
-    let s = 0;
-    for (const oid of bill.orderIds || []) {
-      const o = await store.getById('orders', oid);
-      if (o) s += Number(o.subtotal);
-    }
-    return s;
+    // Cancelled orders are excluded from the bill total by recomputeBill,
+    // so they must not count towards a coupon minimum (or a manual
+    // discount cap) either — this used to sum every order on the bill,
+    // letting a coupon pass its minimum on money no longer owed.
+    const orders = await store.getMany('orders', bill.orderIds || []);
+    return money(orders.filter((o) => o.status !== 'cancelled').reduce((s, o) => s + Number(o.subtotal || 0), 0));
   }
 
   if (code) {
@@ -475,10 +499,12 @@ router.post('/:id/discount', requireAuth, requireRole(...BILLER_ROLES), ah(async
   }
 
   res.status(400).json({ error: 'Provide a coupon code, percent, amount, or clear flag' });
+  });
 }));
 
 /** POST /api/bills/:id/split — split the due amount into N parts. */
 router.post('/:id/split', requireAuth, requireRole(...BILLER_ROLES), ah(async (req, res) => {
+  await withLock(billLockKey(req.params.id), async () => {
   const bill = await store.getById('bills', req.params.id);
   if (!bill) return res.status(404).json({ error: 'Bill not found' });
   if (bill.status === 'paid') return res.status(400).json({ error: 'Bill is already fully paid' });
@@ -488,10 +514,15 @@ router.post('/:id/split', requireAuth, requireRole(...BILLER_ROLES), ah(async (r
   const perPart = money(updated.due / parts);
   await audit(req, 'bill_split', `${bill.bill_number} into ${parts} parts`);
   res.json({ ...(await billFull(bill.id)), parts: Array.from({ length: parts }, (_, i) => ({ part: i + 1, amount: perPart })) });
+  });
 }));
 
 /** POST /api/bills/:id/pay — record a payment (supports partial & split payments). */
 router.post('/:id/pay', requireAuth, requireRole(...BILLER_ROLES), ah(async (req, res) => {
+  // The whole check-due -> record-payment -> recompute -> finalise sequence
+  // runs under the per-bill lock: two cashiers settling the same bill at
+  // once both read the same due amount and both recorded a full payment.
+  await withLock(billLockKey(req.params.id), async () => {
   const bill = await store.getById('bills', req.params.id);
   if (!bill) return res.status(404).json({ error: 'Bill not found' });
   if (bill.status === 'void') return res.status(400).json({ error: 'This bill has been voided' });
@@ -555,6 +586,7 @@ router.post('/:id/pay', requireAuth, requireRole(...BILLER_ROLES), ah(async (req
   await notify('payment_partial', `Partial payment · ${updated.bill_number}`,
     `${cur}${payAmount.toFixed(2)} via ${method.toUpperCase()} · ${cur}${Number(updated.due).toFixed(2)} due`, { bill_id: bill.id });
   res.json(full);
+  });
 }));
 
 /**
@@ -675,6 +707,10 @@ async function finalizeIfPaid(bill, userId) {
 
 /** POST /api/bills/:id/refund — refund a payment (manager+ authorization). */
 router.post('/:id/refund', requireAuth, requireRole('manager', 'owner'), ah(async (req, res) => {
+  // Under the per-bill lock: the refundable amount is computed from the
+  // refunds already recorded, so two concurrent refunds both saw the full
+  // amount as refundable and paid it out twice.
+  await withLock(billLockKey(req.params.id), async () => {
   const bill = await store.getById('bills', req.params.id);
   if (!bill) return res.status(404).json({ error: 'Bill not found' });
   const { payment_id, amount, reason } = req.body || {};
@@ -703,10 +739,12 @@ router.post('/:id/refund', requireAuth, requireRole('manager', 'owner'), ah(asyn
   await audit(req, 'refund', `${cur}${refundAmount} on ${bill.bill_number}: ${reason}`);
   await notify('refund', `Refund on ${bill.bill_number}`, `${cur}${refundAmount.toFixed(2)} · ${reason}`, { bill_id: bill.id });
   res.json(await billFull(bill.id));
+  });
 }));
 
 /** POST /api/bills/:id/void — void an unpaid bill (manager+). */
 router.post('/:id/void', requireAuth, requireRole('manager', 'owner'), ah(async (req, res) => {
+  await withLock(billLockKey(req.params.id), async () => {
   const bill = await store.getById('bills', req.params.id);
   if (!bill) return res.status(404).json({ error: 'Bill not found' });
   if (bill.status === 'paid') return res.status(400).json({ error: 'Paid bills cannot be voided — issue a refund instead' });
@@ -717,6 +755,7 @@ router.post('/:id/void', requireAuth, requireRole('manager', 'owner'), ah(async 
   await unique.releaseAll('bill_order', released, bill.id);
   await audit(req, 'bill_void', bill.bill_number);
   res.json({ message: 'Bill voided — its orders are back on the table' });
+  });
 }));
 
 module.exports = router;

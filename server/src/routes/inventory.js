@@ -104,21 +104,39 @@ router.post('/:id/adjust', requireAuth, requireRole(...MANAGER, 'kitchen'), ah(a
   const delta = Number(change);
   if (!Number.isFinite(delta) || delta === 0) return res.status(400).json({ error: 'Enter a non-zero quantity change' });
   if (!reason || !String(reason).trim()) return res.status(400).json({ error: 'A reason is required' });
-  const newQty = Math.max(0, Math.round((Number(ing.quantity) + delta) * 1000) / 1000);
-  const applied = Math.round((newQty - Number(ing.quantity)) * 1000) / 1000;
-  await store.update('ingredients', ing.id, { quantity: newQty, updated_at: store.nowISO() }, { readBack: false });
-  await store.add('stock_movements', {
-    ingredient_id: ing.id,
-    change: applied,
-    type: type === 'waste' ? 'waste' : 'adjustment',
-    reference: null,
-    note: String(reason).slice(0, 200),
-    user_id: req.user.id,
-    created_at: store.nowISO(),
+  // Quantity + ledger row in ONE transaction, re-reading the ingredient
+  // inside it. The old read-modify-write lost concurrent updates (a
+  // purchase / usage deduction landing between the read and the write was
+  // overwritten) and could leave the quantity changed with no ledger row.
+  const movementId = await store.reserveIds('stock_movements', 1);
+  const now = store.nowISO();
+  let newQty = null;
+  let minQuantity = Number(ing.min_quantity) || 0;
+  await store.db.runTransaction(async (tx) => {
+    const ingRef = store.ref('ingredients', ing.id);
+    const snap = await tx.get(ingRef);
+    if (!snap.exists) return;
+    const cur = snap.data() || {};
+    const before = Number(cur.quantity) || 0;
+    newQty = Math.max(0, Math.round((before + delta) * 1000) / 1000);
+    minQuantity = Number(cur.min_quantity) || 0;
+    const applied = Math.round((newQty - before) * 1000) / 1000;
+    tx.update(ingRef, { quantity: newQty, updated_at: now });
+    tx.set(store.ref('stock_movements', movementId), {
+      id: movementId,
+      ingredient_id: ing.id,
+      change: applied,
+      type: type === 'waste' ? 'waste' : 'adjustment',
+      reference: null,
+      note: String(reason).slice(0, 200),
+      user_id: req.user.id,
+      created_at: now,
+    });
   });
+  if (newQty === null) return res.status(404).json({ error: 'Ingredient not found' });
   await audit(req, 'stock_adjust', `${ing.name}: ${delta > 0 ? '+' : ''}${delta} (${reason})`);
-  if (newQty <= Number(ing.min_quantity)) {
-    await notify('low_stock', `Low stock: ${ing.name}`, `${newQty} ${ing.unit} remaining (min ${ing.min_quantity})`, { ingredient_id: ing.id });
+  if (newQty <= minQuantity) {
+    await notify('low_stock', `Low stock: ${ing.name}`, `${newQty} ${ing.unit} remaining (min ${minQuantity})`, { ingredient_id: ing.id });
   }
   res.json(await store.getById('ingredients', ing.id));
 }));
@@ -133,20 +151,37 @@ router.post('/purchases', requireAuth, requireRole(...MANAGER), ah(async (req, r
   if (!Number.isFinite(qty) || qty <= 0) return res.status(400).json({ error: 'Quantity must be greater than 0' });
   if (!Number.isFinite(cost) || cost < 0) return res.status(400).json({ error: 'Enter a valid unit cost' });
   const total = money(qty * cost);
-  const purchase = await store.add('purchases', {
+  // Purchase row, stock increase and ledger row in ONE transaction (the
+  // old three-step version lost concurrent stock updates and could record
+  // a purchase whose stock never arrived). The ingredient is re-read
+  // inside the transaction, so Firestore retries see the fresh quantity.
+  const purchaseId = await store.reserveIds('purchases', 1);
+  const movementId = await store.reserveIds('stock_movements', 1);
+  const now = store.nowISO();
+  const purchase = {
+    id: purchaseId,
     ingredient_id: ing.id,
     supplier_id: supplier_id ? Number(supplier_id) : (ing.supplier_id || null),
     quantity: qty, unit_cost: cost, total,
     notes: notes || null, purchased_by: req.user.id,
-    purchased_at: store.nowISO(),
+    purchased_at: now,
+  };
+  let missing = false;
+  await store.db.runTransaction(async (tx) => {
+    const ingRef = store.ref('ingredients', ing.id);
+    const snap = await tx.get(ingRef);
+    if (!snap.exists) { missing = true; return; }
+    const cur = snap.data() || {};
+    const newQty = Math.round((Number(cur.quantity || 0) + qty) * 1000) / 1000;
+    tx.set(store.ref('purchases', purchaseId), purchase);
+    tx.update(ingRef, { quantity: newQty, updated_at: now });
+    tx.set(store.ref('stock_movements', movementId), {
+      id: movementId, ingredient_id: ing.id, change: qty, type: 'purchase',
+      reference: `purchase:${purchaseId}`, note: notes || 'Purchase', user_id: req.user.id,
+      created_at: now,
+    });
   });
-  const newQty = Math.round((Number(ing.quantity) + qty) * 1000) / 1000;
-  await store.update('ingredients', ing.id, { quantity: newQty, updated_at: store.nowISO() }, { readBack: false });
-  await store.add('stock_movements', {
-    ingredient_id: ing.id, change: qty, type: 'purchase',
-    reference: `purchase:${purchase.id}`, note: notes || 'Purchase', user_id: req.user.id,
-    created_at: store.nowISO(),
-  });
+  if (missing) return res.status(404).json({ error: 'Ingredient not found' });
   await audit(req, 'purchase', `${ing.name} +${qty} ${ing.unit} (₹${total})`);
   res.status(201).json(purchase);
 }));
@@ -179,9 +214,14 @@ router.get('/purchases', requireAuth, ah(async (_req, res) => {
 /** GET /api/inventory/movements — stock movement log. */
 router.get('/movements', requireAuth, ah(async (req, res) => {
   const { ingredient_id, type } = req.query;
+  // Unfiltered: newest 300 bounded in the database (the response slices
+  // to 300 anyway). With a type filter the scan stays — filtering after
+  // a 300-row limit would return fewer matches than before.
   let rows = ingredient_id
     ? await store.findWhere('stock_movements', 'ingredient_id', Number(ingredient_id))
-    : await store.list('stock_movements');
+    : (type
+      ? await store.list('stock_movements')
+      : await store.queryRange('stock_movements', null, null, null, { orderByField: 'id', orderDirection: 'desc', limit: 300 }));
   if (type) rows = rows.filter((m) => m.type === type);
   const [ings, users] = await Promise.all([store.list('ingredients'), store.list('users')]);
   const ingById = new Map(ings.map((i) => [Number(i.id), i]));
