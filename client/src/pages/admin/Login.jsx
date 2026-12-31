@@ -44,10 +44,9 @@ export default function Login() {
   };
 
   return (
-    <div className="min-h-screen bg-[#181816] p-0 sm:p-6 lg:p-8">
-      <div className="mx-auto grid min-h-screen max-w-5xl overflow-hidden sm:min-h-[calc(100vh-4rem)] md:grid-cols-2">
+    <div className="min-h-screen w-full grid md:grid-cols-2 bg-[#181816]">
         {/* Brand side — charcoal/espresso with warm brass light */}
-        <section className="login-brand hidden md:flex flex-col justify-between p-12 text-white relative overflow-hidden">
+        <section className="login-brand hidden md:flex min-h-screen flex-col justify-between p-12 text-white relative overflow-hidden">
           <div className="relative z-10 border-b border-white/10 pb-8">
             <div className="flex items-center gap-4">
               <img src="/logo.png" alt="G.D. & Co. Cafe logo" className="h-12 w-12 rounded-full object-cover bg-[#f8f6f1] shadow" />
@@ -76,7 +75,7 @@ export default function Login() {
         </section>
 
         {/* Form side — ivory background and a clean white card */}
-        <section className="flex items-center justify-center bg-[#f8f6f1] dark:bg-cafe-950 p-6 sm:p-12">
+        <section className="flex min-h-screen items-center justify-center bg-[#f8f6f1] dark:bg-cafe-950 p-6 sm:p-12">
           <div className="w-full max-w-sm">
             <div className="md:hidden flex items-center gap-2 mb-8 justify-center">
               <img src="/logo.png" alt="G.D. & Co. Cafe logo" className="h-12 w-12 rounded-full object-cover bg-[#f8f6f1] shadow" />
@@ -128,7 +127,6 @@ export default function Login() {
             </form>
           </div>
         </section>
-      </div>
     </div>
   );
 }
