@@ -105,11 +105,13 @@
   .cafe-banner { position: absolute; inset: 0; overflow: hidden; }
   .cafe-banner img {
     width: 100%; height: 100%;
-    object-fit: cover; object-position: center center;
-    /* slight softness so the banner's own lettering becomes texture, and a
-       touch of scale so the blur never reveals the image edge */
+    /* Fit the WHOLE banner inside the screen — never expand/crop it.
+       Any letterbox space left over shows the cream wash above/below
+       (or at the sides on very wide screens), so nothing is cut off. */
+    object-fit: contain; object-position: center center;
+    /* slight softness so the banner's own lettering becomes texture and
+       its edges melt softly into the cream letterbox */
     filter: saturate(1.08) blur(1.5px);
-    transform: scale(1.04);
   }
   .cafe-banner-wash {
     position: absolute; inset: 0;
