@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import {
   ShoppingBag, Plus, Minus, X, Clock, Star, BellRing, Receipt,
@@ -110,14 +110,14 @@ export default function CustomerMenu() {
         return next;
       });
       // refresh menu availability too
-      api.get(`/public/menu/${token}`).then(d => { setData(d); }).catch(() => {});
+      api.get(`/public/menu/${token}`).then(d => { setData(d); }).catch(e => console.warn('[background refresh failed]', e && e.message));
       if (o.status === 'ready') toast.success(lang === 'hi' ? 'आपका ऑर्डर तैयार है! 🎉' : 'Your order is ready! 🎉');
       if (o.status === 'accepted') toast.info(lang === 'hi' ? 'ऑर्डर स्वीकृत हुआ' : 'Your order has been accepted');
       if (o.status === 'cancelled') toast.error(lang === 'hi' ? 'ऑर्डर रद्द हो गया' : 'Your order was cancelled');
     };
     s.on('order:update', onOrder);
     return () => { s.emit('unsubscribe:table', { token }); s.off('order:update', onOrder); };
-  }, [token, lang]);
+  }, [token, lang, toast]);
 
   /* ------------------------------ cart math ------------------------------ */
   const cartLines = useMemo(() => cart.map(l => {
@@ -181,7 +181,7 @@ export default function CustomerMenu() {
 
   const request = async (type) => {
     try {
-      const r = await api.post('/public/requests', { token, type });
+      await api.post('/public/requests', { token, type });
       toast.success(type === 'waiter' ? t('waiterOnWay') : t('billOnWay'));
     } catch (e) { toast.error(e.message); }
   };

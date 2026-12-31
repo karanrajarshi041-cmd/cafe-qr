@@ -31,7 +31,7 @@ const { spawnSync } = require('child_process');
 const fake = require('./stubFirebase'); // must come before ../src/*
 const jwt = require('jsonwebtoken');
 const store = require('../src/store');
-const { app, server } = require('../src/index');
+const { server } = require('../src/index');
 
 const SECRET = process.env.JWT_SECRET;
 const tokens = {
@@ -504,4 +504,122 @@ test('9. a missing JWT_SECRET is fatal in production and random in development',
   const development = run({ NODE_ENV: 'development' });
   assert.match(development.stdout, /LOADED/, 'development still boots (random per-process secret)');
   assert.match(development.stderr, /JWT_SECRET is not set/, 'and warns loudly');
+});
+
+test('6c. a merge after a refund earns loyalty for the new amount, once', async () => {
+  const order = await placeOrder([{ dish_id: 2, qty: 1 }], { name: 'Merge Guest', phone: '9876500002' });
+  const customerId = order.customer_id;
+  const created = await makeBill([order.id]);
+  assert.equal(created.body.total, 60);
+  const paid = await api('POST', `/api/bills/${created.body.id}/pay`, {
+    token: tokens.cashier, body: { method: 'cash' },
+  });
+  assert.equal(paid.body.status, 'paid');
+  assert.equal((await docOf('customers', customerId)).loyalty_points, 6); // 10% of 60
+
+  const refund = await api('POST', `/api/bills/${created.body.id}/refund`, {
+    token: tokens.manager, body: { payment_id: paid.body.payments[0].id, amount: 60, reason: 'add item' },
+  });
+  assert.equal(refund.body.status, 'open');
+  const reopened = await docOf('bills', created.body.id);
+  assert.equal(reopened.finalized_at, null, 'a reopened bill is no longer finalised');
+
+  const extra = await placeOrder([{ dish_id: 1, qty: 1 }], { name: 'Merge Guest', phone: '9876500002' });
+  const merged = await api('POST', `/api/bills/${created.body.id}/orders`, {
+    token: tokens.cashier, body: { order_ids: [extra.id] },
+  });
+  assert.equal(merged.status, 200, JSON.stringify(merged.body));
+  assert.equal(merged.body.total, 160);
+
+  const settled = await api('POST', `/api/bills/${created.body.id}/pay`, {
+    token: tokens.cashier, body: { method: 'card' },
+  });
+  assert.equal(settled.body.status, 'paid');
+  assert.ok(settled.body.finalized_at, 'the bill is finalised again');
+
+  const customer = await docOf('customers', customerId);
+  assert.equal(customer.loyalty_points, 16, 'points follow the bill total: 10% of 160, not 10% of 60');
+  assert.equal(customer.total_orders, 1, 'the bill still counts as one order');
+  assert.equal(customer.total_spent, 160);
+  assert.equal((await docOf('orders', extra.id)).status, 'completed');
+});
+
+test('12. the dashboard reports happy hour from the real settings', async () => {
+  const { invalidateSettings } = require('../src/util');
+  const current = await store.getById('settings', 1);
+  await store.update('settings', 1, { happy_hour_enabled: 1, happy_hour_start: '00:00', happy_hour_end: '23:59' });
+  invalidateSettings();
+  const on = await api('GET', '/api/dashboard', { token: tokens.manager });
+  assert.equal(on.status, 200);
+  assert.equal(on.body.settings.happy_hour_active, true);
+
+  await store.update('settings', 1, { happy_hour_enabled: 0 });
+  invalidateSettings();
+  const off = await api('GET', '/api/dashboard', { token: tokens.manager });
+  assert.equal(off.body.settings.happy_hour_active, false);
+  await store.update('settings', 1, { happy_hour_enabled: current.happy_hour_enabled, happy_hour_start: current.happy_hour_start, happy_hour_end: current.happy_hour_end });
+  invalidateSettings();
+});
+
+test('13. CSP is enforced and cross-origin requests get no CORS grant', async () => {
+  const res = await fetch(`${baseUrl}/api/health`, { headers: { Origin: 'https://evil.example' } });
+  const csp = res.headers.get('content-security-policy') || '';
+  assert.match(csp, /default-src 'self'/);
+  assert.match(csp, /script-src 'self'(?!.*unsafe-eval)/);
+  assert.doesNotMatch(csp, /script-src[^;]*unsafe-inline/);
+  assert.equal(res.headers.get('access-control-allow-origin'), null, 'foreign origins are not reflected');
+});
+
+test('14. a deactivated staff member loses access immediately, not after the cache TTL', async () => {
+  const token = jwt.sign({ id: 5, role: 'waiter', name: 'Waiter' }, SECRET, { expiresIn: '1h' });
+  assert.equal((await api('GET', '/api/auth/me', { token })).status, 200);
+
+  const off = await api('PUT', '/api/staff/5', { token: tokens.manager, body: { is_active: false } });
+  assert.equal(off.status, 200, JSON.stringify(off.body));
+  assert.equal((await api('GET', '/api/auth/me', { token })).status, 401, 'the revoked token is rejected at once');
+
+  await api('PUT', '/api/staff/5', { token: tokens.manager, body: { is_active: true } });
+  assert.equal((await api('GET', '/api/auth/me', { token })).status, 200);
+});
+
+test('15. only real database failures are reported as database errors', () => {
+  const { describeDatabaseError } = require('../src/dbErrors');
+  const bug = new Error('firebase label is undefined in dashboard.js');
+  assert.equal(describeDatabaseError(bug), null, 'an app bug that mentions firebase is not a database outage');
+
+  const quota = Object.assign(new Error('Quota exceeded.'), { code: 8 });
+  const described = describeDatabaseError(quota);
+  assert.ok(described);
+  assert.equal(described.body.code, 'RESOURCE_EXHAUSTED');
+  assert.equal(described.status, 503);
+
+  const creds = new Error('Could not load the default credentials.');
+  assert.equal(describeDatabaseError(creds).body.code, 'UNKNOWN');
+});
+
+test('16. the process runs on cafe time unless TZ is set explicitly', () => {
+  const cwd = path.join(__dirname, '..');
+  const run = (env) => spawnSync(process.execPath, ['-e', "require('./src/timezone'); console.log(process.env.TZ)"], {
+    cwd, encoding: 'utf8', env: { ...process.env, TZ: '', APP_TIMEZONE: '', ...env },
+  });
+  assert.equal(run({}).stdout.trim(), 'Asia/Kolkata');
+  assert.equal(run({ APP_TIMEZONE: 'Europe/Paris' }).stdout.trim(), 'Europe/Paris');
+  assert.equal(run({ TZ: 'UTC' }).stdout.trim(), 'UTC');
+});
+
+test('17. sign-in is rate limited per client', async () => {
+  let last = null;
+  for (let i = 0; i < 25; i++) {
+    last = await api('POST', '/api/auth/login', { body: { email: 'nobody@test.in', password: 'wrong-password' } });
+    if (last.status === 429) break;
+  }
+  assert.equal(last.status, 429, 'repeated failed sign-ins are throttled');
+  assert.match(String(last.body.error), /Too many sign-in attempts/);
+});
+
+test('18. the public branding endpoint exposes only the cafe name and tagline', async () => {
+  const res = await api('GET', '/api/public/branding');
+  assert.equal(res.status, 200);
+  assert.equal(res.body.cafe_name, 'Test Cafe');
+  assert.deepEqual(Object.keys(res.body).sort(), ['cafe_name', 'tagline']);
 });

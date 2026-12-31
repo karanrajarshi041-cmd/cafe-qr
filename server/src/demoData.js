@@ -442,8 +442,8 @@ async function resetDemoData() {
   for (const name of ['refunds', 'payments', 'bills', 'feedback', 'orders', 'customers', 'notifications', 'table_sessions']) {
     await store.deleteAll(name);
   }
-  try { await store.setNumberCounter('order', 0); } catch (_) {}
-  try { await store.setNumberCounter('bill', 0); } catch (_) {}
+  try { await store.setNumberCounter('order', 0); } catch (_) { /* counter may not exist yet */ }
+  try { await store.setNumberCounter('bill', 0); } catch (_) { /* counter may not exist yet */ }
   for (const t of sortedTables) {
     await store.update('tables', t.id, { status: 'available' }, { readBack: false });
   }

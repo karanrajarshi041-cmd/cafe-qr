@@ -3,7 +3,7 @@ import {
   Plus, Pencil, Trash2, Users, UserCheck, UserX, Clock, Activity, TrendingUp,
   ShieldCheck, LogIn, LogOut, Search,
 } from 'lucide-react';
-import { api, inr, fmtTime, timeAgo, fmtDate } from '../../api';
+import { api, inr, fmtTime, timeAgo } from '../../api';
 import { useToast, useConfirm, useAuth, useRealtime } from '../../store';
 import {
   Button, Card, Input, Select, Field, Modal, Badge, EmptyState, Spinner, PageHeader,
@@ -174,7 +174,6 @@ function StaffModal({ staff, onClose, onSaved }) {
 /* ------------------------------- Attendance -------------------------------- */
 function AttendancePanel({ staff }) {
   const toast = useToast();
-  const { user: me } = useAuth();
   const [rows, setRows] = useState(null);
   const today = new Date().toISOString().slice(0, 10);
   const load = useCallback(() => api.get(`/staff/attendance?date=${today}`).then(setRows).catch(e => toast.error(e.message)), [today, toast]);
@@ -249,7 +248,7 @@ function ActivityPanel() {
 function PerformanceDrawer({ staff, onClose }) {
   const toast = useToast();
   const [data, setData] = useState(null);
-  useEffect(() => { api.get(`/staff/${staff.id}/performance`).then(setData).catch(e => toast.error(e.message)); }, [staff.id]);
+  useEffect(() => { api.get(`/staff/${staff.id}/performance`).then(setData).catch(e => toast.error(e.message)); }, [staff.id, toast]);
   return (
     <Drawer open onClose={onClose} title={`Performance · ${staff.name}`}>
       {!data ? <Spinner /> : (

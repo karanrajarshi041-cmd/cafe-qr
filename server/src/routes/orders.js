@@ -4,7 +4,7 @@
 const express = require('express');
 const store = require('../store');
 const { requireAuth, requireRole, audit } = require('../auth');
-const { notify, broadcastOrder, getOrder, getSettings } = require('../util');
+const { notify, broadcastOrder, getOrder } = require('../util');
 const { recomputeBill } = require('../billingCalc');
 
 const router = express.Router();

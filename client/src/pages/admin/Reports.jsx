@@ -39,7 +39,7 @@ export default function Reports() {
   const load = useCallback(() => {
     setLoading(true);
     api.get(`/reports/${tab}?${qs}`).then(setData).catch(e => toast.error(e.message)).finally(() => setLoading(false));
-  }, [tab, period, custom.from, custom.to, toast]);
+  }, [tab, qs, toast]);
   useEffect(() => { load(); }, [load]);
 
   const exportIt = (format) => {

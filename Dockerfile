@@ -14,12 +14,16 @@
 # ---- Build stage: compile the React frontend ----
 FROM node:22-bookworm AS build
 WORKDIR /build
+# Set to "true" only for a public demo instance (shows the demo sign-in buttons).
+ARG VITE_SHOW_DEMO_LOGINS=false
+ENV VITE_SHOW_DEMO_LOGINS=$VITE_SHOW_DEMO_LOGINS
 COPY client ./client
 RUN cd client && npm ci && npm run build
 
 # ---- Runtime stage ----
 FROM node:22-bookworm-slim AS runtime
-ENV NODE_ENV=production
+ENV NODE_ENV=production \
+    APP_TIMEZONE=Asia/Kolkata
 WORKDIR /app
 
 # Install server dependencies from the committed lockfile (pure JS, no node-gyp)

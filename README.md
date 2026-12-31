@@ -219,14 +219,18 @@ Copy `.env.example` → `server/.env`:
 | `JWT_SECRET` | *(required in production)* | Signing key for staff logins — **required** when `NODE_ENV=production` (the server refuses to start without it; `openssl rand -hex 32`). In development a random per-process secret is generated, so staff log in again after a restart. Render Blueprint auto-generates it |
 | `JWT_EXPIRES` | `12h` | Token lifetime |
 | `PUBLIC_URL` | auto (request host) | Origin baked into QR codes — set to your https domain, e.g. `https://cafe-qr-wdwv.onrender.com` |
-| `CORS_ORIGIN` | reflect request origin | Comma-separated allowed origins |
+| `CORS_ORIGIN` | *(unset = same-origin only)* | Comma-separated origins allowed to call the API from another site. The SPA is served from the same origin, so leave it empty unless you host the UI elsewhere |
+| `APP_TIMEZONE` | `Asia/Kolkata` | Cafe-local time for happy hour, demo data and daily reports (sets `TZ` unless `TZ` is already set) |
+| `LOGIN_RATE_LIMIT` | `20` | Failed-or-successful sign-in attempts allowed per client IP per 15 minutes |
+| `VITE_SHOW_DEMO_LOGINS` | *(unset)* | Build-time flag (client). `true` shows the demo account buttons on the sign-in page. Only the live demo sets it |
+| `VITE_API_TARGET` | `http://localhost:3001` | Client dev server only: where `/api` and `/socket.io` are proxied |
 | `FIREBASE_PROJECT_ID` | from key file | Firestore project (live demo: `cafe-qr-30237`) |
 | `GOOGLE_APPLICATION_CREDENTIALS` | `server/secrets/firebase-admin.json` | Service-account key **file path** (local dev; on Render use a Secret File, e.g. `/etc/secrets/firebase-admin.json`). A raw JSON string here is also accepted |
 | `GOOGLE_APPLICATION_CREDENTIALS_JSON` | — | Service-account key as raw JSON — the way to pass it on Render (see `DEPLOY-FREE.md`); `FIREBASE_SERVICE_ACCOUNT_JSON` is also accepted |
 | `FIREBASE_STORAGE_BUCKET` | `<project>.firebasestorage.app` | Uploads bucket (live demo: `cafe-qr-30237.firebasestorage.app`) |
 | `UPLOAD_DIR` | `server/uploads` | Local fallback + committed demo dish images |
 | `CLIENT_DIST` | `client/dist` | Built UI served by Express |
-| `SEED_ADMIN_*` | demo | Credentials created by the seed |
+| `SEED_ADMIN_*` | demo | Credentials created by the seed. In production, set `SEED_ADMIN_PASSWORD` before seeding: the server warns when the public demo password `admin123` would be used |
 
 Firebase credential resolution order in `server/src/firebase.js`: JSON env vars → raw-JSON/path in `GOOGLE_APPLICATION_CREDENTIALS` → local `server/secrets/firebase-admin.json` → Application Default Credentials (Cloud Run/emulator).
 
@@ -283,6 +287,18 @@ health      GET /api/health              # → {"ok":true}  (liveness, no DB)
 ---
 
 ## Testing
+
+Automated checks (run these before every merge; CI runs the same commands on each pull request):
+
+```bash
+cd server && npm test        # 23 API end-to-end tests against an in-memory Firestore
+cd server && npm run lint    # ESLint (server)
+cd client && npm test        # client unit tests (API helper, formatting)
+cd client && npm run lint    # ESLint (client, incl. React hooks rules)
+cd client && npm run build   # production bundle
+```
+
+The server tests cover the billing, ordering, table-claim and security regressions, including refund → merge → re-pay loyalty, dashboard happy hour, CSP/CORS headers, immediate staff deactivation, sign-in rate limiting, and the cafe timezone.
 
 Manual API checks (local server running, or against the live demo):
 
@@ -380,13 +396,15 @@ gcloud run deploy cafe-qr --source . --region $REGION --port 3001 \
 4. Schedule backups: `GET /api/system/backup` downloads a JSON export (or enable Firestore scheduled backups in the Firebase Console).
 5. Dish/logo uploads go to Firebase Storage when a bucket is configured (`FIREBASE_STORAGE_BUCKET`), with a local-disk fallback for development.
 
-> Legacy note: `fly.toml` remains in the repo from an older SQLite-based setup and is **not** the recommended path — the live app runs on Firestore via Render/Docker/Cloud Run above.
+> The legacy `fly.toml` (SQLite-era Fly.io setup) was removed. The live app runs on Firestore via Render, Docker or Cloud Run as described above.
 
 ---
 
 ## Security highlights
 
 * bcrypt password hashing (cost 10) · JWT bearer auth · role gate on **every** mutating endpoint · server-side pricing/validation
+* Content-Security-Policy (`script-src 'self'`, no `unsafe-eval`) · cross-origin access off unless `CORS_ORIGIN` is set · sign-in rate limit (`LOGIN_RATE_LIMIT`)
+* Staff deactivation and password resets take effect on the next request (user cache is invalidated on every write)
 * Firestore access is server-side only via the Admin SDK (browser clients never talk to Firestore directly; keep production deny-all rules) · JSON body limits · upload MIME/size filters
 * The Firebase service-account key is **never committed** (`server/secrets/` is git-ignored; on Render it lives only in a secret env var / Secret File) — rotate it in the Firebase Console if it is ever shared
 * Table identification requires an unguessable ≥128-bit secret token (regenerable = instant revocation)

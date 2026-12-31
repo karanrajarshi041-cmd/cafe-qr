@@ -43,7 +43,8 @@ export const api = {
   put: (p, body, opts) => request(p, { ...opts, method: 'PUT', body }),
   patch: (p, body, opts) => request(p, { ...opts, method: 'PATCH', body }),
   del: (p, opts) => request(p, { ...opts, method: 'DELETE' }),
-  upload: (p, formData, opts) => request(p, { ...opts, method: 'POST', formData }),
+  /** Multipart upload. Pass { method: 'PUT' } to replace an existing resource. */
+  upload: (p, formData, opts) => request(p, { method: 'POST', ...opts, formData }),
 };
 
 /** Trigger a file download for an authenticated endpoint. */
@@ -52,7 +53,7 @@ export async function download(path, fallbackName) {
   const res = await fetch(`/api${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
   if (!res.ok) {
     let msg = 'Download failed';
-    try { msg = (await res.json()).error || msg; } catch {}
+    try { msg = (await res.json()).error || msg; } catch { /* body was not JSON; keep the generic message */ }
     throw new Error(msg);
   }
   const cd = res.headers.get('content-disposition') || '';

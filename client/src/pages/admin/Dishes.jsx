@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Plus, Pencil, Trash2, Star, ChefHat, Clock, Image as ImageIcon,
@@ -32,7 +32,6 @@ export default function Dishes() {
   const [selected, setSelected] = useState(new Set());
   const [editing, setEditing] = useState(null); // dish object or 'new'
   const [recipeFor, setRecipeFor] = useState(null);
-  const [deleteTarget, setDeleteTarget] = useState(null);
 
   const load = useCallback(() => {
     const params = new URLSearchParams();
@@ -45,7 +44,7 @@ export default function Dishes() {
   }, [q, filters, toast]);
 
   useEffect(() => { const t = setTimeout(load, q ? 250 : 0); return () => clearTimeout(t); }, [load, q, events]);
-  useEffect(() => { api.get('/menu/categories').then(setCategories).catch(() => {}); }, []);
+  useEffect(() => { api.get('/menu/categories').then(setCategories).catch(e => toast.error(e.message)); }, [toast]);
 
   // deep-link from dashboard low-stock etc: ?new=1 opens create form
   useEffect(() => { if (searchParams.get('new') === '1') setEditing(emptyDish); }, [searchParams]);
@@ -91,7 +90,6 @@ export default function Dishes() {
   };
 
   const catName = (id) => categories.find(c => c.id === id)?.name || '—';
-  const filteredCount = dishes.length;
 
   return (
     <div className="animate-fade-in">
@@ -170,7 +168,6 @@ export default function Dishes() {
               </thead>
               <tbody>
                 {dishes.map(d => {
-                  const av = AVAILABILITY[d.availability_status];
                   return (
                     <tr key={d.id} className={cx('border-t border-cafe-100 dark:border-cafe-900 hover:bg-cafe-50/70 dark:hover:bg-cafe-900/40 transition', selected.has(d.id) && 'bg-gold-soft/40')}>
                       <td className="p-3"><input type="checkbox" checked={selected.has(d.id)} onChange={() => toggleSelect(d.id)} className="rounded accent-cafe-800" /></td>
@@ -319,11 +316,7 @@ function DishModal({ dish, categories, onClose, onSaved }) {
           else if (v !== undefined && v !== null) fd.append(k, v);
         });
         fd.append('image', file);
-        res = isNew ? await api.upload('/menu/dishes', fd) : await (async () => {
-          const r = await fetch(`/api/menu/dishes/${form.id}`, { method: 'PUT', headers: { Authorization: `Bearer ${localStorage.getItem('cafe_token')}` }, body: fd });
-          if (!r.ok) throw new Error((await r.json()).error);
-          return r.json();
-        })();
+        res = isNew ? await api.upload('/menu/dishes', fd) : await api.upload(`/menu/dishes/${form.id}`, fd, { method: 'PUT' });
       } else {
         const body = { ...form, addons: form.addons, sizes: form.sizes };
         res = isNew ? await api.post('/menu/dishes', body) : await api.put(`/menu/dishes/${form.id}`, body);
@@ -471,9 +464,9 @@ function RecipeModal({ dish, onClose }) {
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    api.get('/inventory').then(setIngredients).catch(() => {});
-    api.get(`/menu/dishes/${dish.id}/recipe`).then(r => setItems(r.map(x => ({ ingredient_id: x.ingredient_id, name: x.name, unit: x.unit, quantity: x.quantity })))).catch(() => {});
-  }, [dish.id]);
+    api.get('/inventory').then(setIngredients).catch(e => toast.error(e.message));
+    api.get(`/menu/dishes/${dish.id}/recipe`).then(r => setItems(r.map(x => ({ ingredient_id: x.ingredient_id, name: x.name, unit: x.unit, quantity: x.quantity })))).catch(e => toast.error(e.message));
+  }, [dish.id, toast]);
 
   const save = async () => {
     setSaving(true);

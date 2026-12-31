@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useRef } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import {
   Plus, QrCode, Pencil, Trash2, Download, Printer, RefreshCw, Users, MapPin,
   ArrowLeftRight, CalendarCheck, RotateCcw, FileText, Image as ImageIcon, Receipt,
@@ -164,7 +164,7 @@ export default function TablesPage() {
 
       {editing && <TableModal table={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load(); }} />}
       {qrFor && <QRModal table={qrFor} onClose={() => setQrFor(null)} onRegenerate={() => regenerate(qrFor)} />}
-      {ordersFor && <TableOrders table={ordersFor} onClose={() => setOrdersFor(null)} onChanged={load} />}
+      {ordersFor && <TableOrders table={ordersFor} onClose={() => setOrdersFor(null)} />}
       {transferFor && <TransferModal table={transferFor} tables={tables} onClose={() => setTransferFor(null)} onDone={() => { setTransferFor(null); load(); }} />}
     </div>
   );
@@ -182,7 +182,7 @@ function TableModal({ table, onClose, onSaved }) {
   });
   const [busy, setBusy] = useState(false);
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
-  useEffect(() => { api.get('/branches').then(setBranches).catch(() => {}); }, []);
+  useEffect(() => { api.get('/branches').then(setBranches).catch(e => toast.error(e.message)); }, [toast]);
 
   const save = async () => {
     if (!form.table_number.trim()) return toast.error('Table number is required');
@@ -230,6 +230,7 @@ function TableModal({ table, onClose, onSaved }) {
 
 /* -------------------------------- QR modal -------------------------------- */
 function QRModal({ table, onClose, onRegenerate }) {
+  const toast = useToast();
   const [imgUrl, setImgUrl] = useState('');
   useEffect(() => {
     let revoked = '';
@@ -237,9 +238,9 @@ function QRModal({ table, onClose, onRegenerate }) {
     fetch(`/api/tables/${table.id}/qr.png?size=600`, { headers: { Authorization: `Bearer ${getToken()}` } })
       .then(r => r.blob())
       .then(b => { if (!alive) return; revoked = URL.createObjectURL(b); setImgUrl(revoked); })
-      .catch(() => {});
+      .catch(e => toast.error(e.message));
     return () => { alive = false; if (revoked) URL.revokeObjectURL(revoked); };
-  }, [table.id]);
+  }, [table.id, toast]);
   const url = `${location.origin}/#/t/${table.token}`;
   const downloadPng = async () => {
     try {
@@ -254,7 +255,7 @@ function QRModal({ table, onClose, onRegenerate }) {
     <Modal open onClose={onClose} title={`QR Code · Table ${table.table_number}`} size="sm"
       footer={<>
         <Button variant="outline" icon={RefreshCw} onClick={onRegenerate}>Regenerate</Button>
-        <Button variant="secondary" icon={Printer} onClick={() => download(`/tables/${table.id}/qr.pdf`, `table-${table.table_number}-qr.pdf`).catch(e => alert(e.message))}>PDF Poster</Button>
+        <Button variant="secondary" icon={Printer} onClick={() => download(`/tables/${table.id}/qr.pdf`, `table-${table.table_number}-qr.pdf`).catch(e => toast.error(e.message))}>PDF Poster</Button>
         <Button variant="gold" icon={Download} onClick={downloadPng}>PNG</Button>
       </>}>
       <div className="text-center">
@@ -273,11 +274,11 @@ function QRModal({ table, onClose, onRegenerate }) {
 }
 
 /* ------------------------------ Table orders ------------------------------ */
-function TableOrders({ table, onClose, onChanged }) {
+function TableOrders({ table, onClose }) {
   const [data, setData] = useState(null);
   const toast = useToast();
-  const load = () => api.get(`/tables/${table.id}/orders`).then(setData).catch(e => toast.error(e.message));
-  useEffect(() => { load(); }, []);
+  const load = useCallback(() => api.get(`/tables/${table.id}/orders`).then(setData).catch(e => toast.error(e.message)), [table.id, toast]);
+  useEffect(() => { load(); }, [load]);
   if (!data) return <Drawer open onClose={onClose} title={`Table ${table.table_number} — Orders`}><Spinner /></Drawer>;
   return (
     <Drawer open onClose={onClose} title={`Table ${table.table_number} — Orders`}>

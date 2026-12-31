@@ -1,6 +1,7 @@
-import React, { lazy, Suspense } from 'react';
+import React, { lazy, Suspense, useEffect } from 'react';
 import { HashRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from './store';
+import { api } from './api';
 import { Spinner } from './components/ui';
 import AdminLayout from './components/AdminLayout';
 
@@ -51,6 +52,15 @@ function AdminOnly({ children, roles }) {
 }
 
 export default function App() {
+  // The tab title follows the cafe name from settings (index.html is only the fallback).
+  useEffect(() => {
+    let alive = true;
+    api.get('/public/branding')
+      .then((b) => { if (alive && b.cafe_name) document.title = `${b.cafe_name} — QR Menu & Ordering`; })
+      .catch(() => { /* keep the fallback title */ });
+    return () => { alive = false; };
+  }, []);
+
   return (
     <HashRouter>
       <Routes>

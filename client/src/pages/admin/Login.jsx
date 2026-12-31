@@ -13,12 +13,16 @@ const QUICK = [
   ['cashier@aromacafe.com', 'Cashier'],
 ];
 
+// Demo accounts and their shared password are only offered when the build
+// explicitly opts in (VITE_SHOW_DEMO_LOGINS=true). Production builds omit them.
+const SHOW_DEMO = import.meta.env.VITE_SHOW_DEMO_LOGINS === 'true';
+
 export default function Login() {
   const { user, login } = useAuth();
   const toast = useToast();
   const nav = useNavigate();
-  const [email, setEmail] = useState('admin@aromacafe.com');
-  const [password, setPassword] = useState('admin123');
+  const [email, setEmail] = useState(SHOW_DEMO ? 'admin@aromacafe.com' : '');
+  const [password, setPassword] = useState(SHOW_DEMO ? 'admin123' : '');
   const [busy, setBusy] = useState(false);
 
   if (user) return <Navigate to="/dashboard" replace />;
@@ -96,7 +100,7 @@ export default function Login() {
             Sign In
           </Button>
 
-          <div className="mt-6">
+          {SHOW_DEMO && <div className="mt-6">
             <p className="text-xs font-semibold uppercase tracking-wide text-cafe-500 mb-2">Demo accounts (password: admin123)</p>
             <div className="flex flex-wrap gap-1.5">
               {QUICK.map(([em, role]) => (
@@ -107,6 +111,7 @@ export default function Login() {
               ))}
             </div>
           </div>
+          }
         </form>
       </div>
     </div>

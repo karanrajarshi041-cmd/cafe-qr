@@ -119,12 +119,16 @@ function codeName(err) {
 
 /**
  * True when the error came from Firestore/Google Cloud rather than app code.
- * (A numeric grpc `code`, or a Firestore-ish name/message.)
+ *
+ * Only a real gRPC status or an SDK-specific signature counts. The old check
+ * matched any error whose stack or message mentioned "firebase", so an ordinary
+ * bug in app code was reported to staff as a database outage.
  */
 function isDatabaseError(err) {
   if (!err || typeof err !== 'object') return false;
   if (codeName(err)) return true;
-  return /Firestore|firebase|googleapis|grpc/i.test(`${err.name || ''} ${err.stack || ''} ${err.message || ''}`);
+  return /Could not load the default credentials|FirebaseError|@google-cloud\/firestore|Firestore (?:error|request)/i
+    .test(`${err.name || ''} ${err.message || ''}`);
 }
 
 /**

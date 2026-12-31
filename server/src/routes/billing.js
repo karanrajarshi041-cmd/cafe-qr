@@ -141,15 +141,17 @@ router.get('/cash-closing', requireAuth, requireRole(...BILLER_ROLES, 'manager')
 /** GET /api/bills?status=&from=&to= */
 router.get('/', requireAuth, ah(async (req, res) => {
   const { status, from, to, table } = req.query;
-  // Single-field targeted query (status OR created_at range) when filters
-  // are present; unfiltered listing only when no filters are given.
+  // Every branch is bounded: a status or date filter reads only the matching
+  // bills, and the unfiltered list reads just the newest 400 (the response cap)
+  // instead of loading the whole bills collection on every request.
+  const LIST_LIMIT = 400;
   let rows;
   if (status && status !== 'all') {
     rows = await store.findWhere('bills', 'status', status);
   } else if (from || to) {
     rows = await store.queryRange('bills', 'created_at', from || null, to ? nextDay(to) : null);
   } else {
-    rows = await store.list('bills');
+    rows = await store.queryRange('bills', null, null, null, { orderByField: 'created_at', orderDirection: 'desc', limit: LIST_LIMIT });
   }
   if (from) rows = rows.filter((b) => store.datePart(b.created_at) >= from);
   if (to) rows = rows.filter((b) => store.datePart(b.created_at) <= to);
@@ -158,7 +160,7 @@ router.get('/', requireAuth, ah(async (req, res) => {
   const tableById = new Map(tables.map((t) => [Number(t.id), t]));
   rows = rows
     .sort((a, b) => Number(b.id) - Number(a.id))
-    .slice(0, 400)
+    .slice(0, LIST_LIMIT)
     .map((b) => ({
       ...b,
       table_number: b.table_id != null && tableById.get(Number(b.table_id)) ? tableById.get(Number(b.table_id)).table_number : null,
@@ -617,30 +619,43 @@ async function finalizeBill(billRef, userId) {
     }
   }
 
-  // 4. Loyalty — likewise once per bill.
+  // 4. Loyalty — credited by DIFFERENCE against what this bill already
+  //    credited. A refund can reopen a bill and a merge can then add orders
+  //    to it; the extra amount must earn points too, but nothing that was
+  //    already credited may be credited again. `total_orders` moves only once.
   const settings = await getSettings();
   const customerIds = [...new Set(orders.map((o) => o.customer_id).filter(Boolean))];
-  const points = Math.round(Number(bill.total) * Number(settings.loyalty_percent || 0) / 100);
   if (customerIds.length) {
     const custDocs = await store.getMany('customers', customerIds);
     const custRefs = custDocs.map((c) => ({ id: c.id, ref: store.ref('customers', c.id) }));
+    const pointsTarget = Math.round(Number(bill.total) * Number(settings.loyalty_percent || 0) / 100);
+    const spentTarget = money(Number(bill.total));
     await store.db.runTransaction(async (tx) => {
       const billSnap = await tx.get(store.ref('bills', bill.id));
       if (!billSnap.exists) return;
       const freshBill = billSnap.data() || {};
-      if (freshBill.loyalty_credited_at) return;
+      const prevPoints = Number(freshBill.loyalty_points_credited || 0);
+      const prevSpent = money(Number(freshBill.loyalty_spent_credited || 0));
+      const dPoints = pointsTarget - prevPoints;
+      const dSpent = money(spentTarget - prevSpent);
+      const firstCredit = !freshBill.loyalty_credited_at;
+      if (!firstCredit && dPoints === 0 && dSpent === 0) return;
       const snaps = await Promise.all(custRefs.map((c) => tx.get(c.ref)));
-      snaps.forEach((snap, idx) => {
+      snaps.forEach((snap) => {
         if (!snap.exists) return;
         const cust = snap.data() || {};
-        tx.update(custRefs[idx].ref, {
-          loyalty_points: Number(cust.loyalty_points || 0) + points,
-          total_orders: Number(cust.total_orders || 0) + 1,
-          total_spent: money(Number(cust.total_spent || 0) + Number(bill.total)),
+        tx.update(store.ref('customers', snap.id), {
+          loyalty_points: Number(cust.loyalty_points || 0) + dPoints,
+          total_orders: Number(cust.total_orders || 0) + (firstCredit ? 1 : 0),
+          total_spent: money(Number(cust.total_spent || 0) + dSpent),
           last_order_at: store.nowISO(),
         });
       });
-      tx.update(store.ref('bills', bill.id), { loyalty_credited_at: store.nowISO() });
+      tx.update(store.ref('bills', bill.id), {
+        loyalty_credited_at: freshBill.loyalty_credited_at || store.nowISO(),
+        loyalty_points_credited: pointsTarget,
+        loyalty_spent_credited: spentTarget,
+      });
     });
   }
 
@@ -699,7 +714,13 @@ router.post('/:id/refund', requireAuth, requireRole('manager', 'owner'), ah(asyn
   if (refundable - refundAmount <= 0.009) {
     await store.update('payments', payment.id, { status: 'refunded' }, { readBack: false });
   }
-  await recomputeBill(bill.id);
+  const updated = await recomputeBill(bill.id);
+  // A refund that takes the bill back below "paid" reopens it: it is no longer
+  // finalised, so the next settlement runs finalizeBill again. Coupon and
+  // loyalty markers stay, so nothing is counted twice.
+  if (bill.finalized_at && updated.status !== 'paid') {
+    await store.update('bills', bill.id, { finalized_at: null, closed_at: null }, { readBack: false });
+  }
   await audit(req, 'refund', `${cur}${refundAmount} on ${bill.bill_number}: ${reason}`);
   await notify('refund', `Refund on ${bill.bill_number}`, `${cur}${refundAmount.toFixed(2)} · ${reason}`, { bill_id: bill.id });
   res.json(await billFull(bill.id));
