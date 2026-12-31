@@ -80,11 +80,14 @@
     @apply bg-cafe-950/95 dark:bg-black/60 backdrop-blur-2xl border-white/10;
   }
 
-  /* Login brand panel: subtle warm light over deep espresso/charcoal. */
+  /* Login brand panel: café banner under a deep espresso veil (white text
+     stays crisp), with the same subtle warm light as before on top. */
   .login-brand {
     background:
       radial-gradient(circle at 12% 8%, rgba(183, 124, 58, 0.28), transparent 34%),
       radial-gradient(circle at 88% 92%, rgba(183, 124, 58, 0.18), transparent 38%),
+      linear-gradient(rgba(24, 24, 22, 0.82), rgba(24, 24, 22, 0.92)),
+      url('/cafe-banner.jpg') center / cover no-repeat,
       linear-gradient(135deg, #2f251b 0%, #221d18 48%, #181816 100%);
   }
 
@@ -92,6 +95,36 @@
      5 · AMBIENT LIGHT — warm glow layer + card glows
      ------------------------------------------------------------------------ */
   .ambient-bg { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+
+  /* Café banner — site-wide background (every page via Ambient.jsx).
+     The banner photo is veiled with the same warm cream as the Orders/KDS
+     background (cafe-50 #f8f6f1 in light mode, #181816 in dark mode):
+     lighter at the top, stronger where content sits — so the banner reads
+     as a soft golden watermark behind the UI, never competing with text.
+     To make it more / less visible, lower / raise the cream alpha below. */
+  .cafe-banner { position: absolute; inset: 0; overflow: hidden; }
+  .cafe-banner img {
+    width: 100%; height: 100%;
+    object-fit: cover; object-position: center center;
+    /* slight softness so the banner's own lettering becomes texture, and a
+       touch of scale so the blur never reveals the image edge */
+    filter: saturate(1.08) blur(1.5px);
+    transform: scale(1.04);
+  }
+  .cafe-banner-wash {
+    position: absolute; inset: 0;
+    background:
+      radial-gradient(1200px 600px at 85% -10%, rgba(var(--ambient-gold), 0.14), transparent 60%),
+      linear-gradient(180deg, rgba(248, 246, 241, 0.68) 0%, rgba(248, 246, 241, 0.80) 42%, rgba(248, 246, 241, 0.88) 100%);
+  }
+  .dark .cafe-banner-wash {
+    background:
+      radial-gradient(1200px 600px at 85% -10%, rgba(var(--ambient-gold), 0.10), transparent 60%),
+      linear-gradient(180deg, rgba(24, 24, 22, 0.66) 0%, rgba(24, 24, 22, 0.78) 42%, rgba(24, 24, 22, 0.86) 100%);
+  }
+  /* Never print the background banner — invoices stay clean white. */
+  @media print { .ambient-bg { display: none !important; } }
+
   .ambient-orb { position: absolute; border-radius: 9999px; filter: blur(80px); will-change: transform, opacity; }
   .ambient-orb-gold  { background: radial-gradient(circle, rgba(var(--ambient-gold), 0.28), transparent 70%); }
   .ambient-orb-warm  { background: radial-gradient(circle, rgba(var(--ambient-warm), 0.22), transparent 70%); }
