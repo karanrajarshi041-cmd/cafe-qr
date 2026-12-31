@@ -44,7 +44,7 @@ export default function Login() {
   };
 
   return (
-    <div className="min-h-screen w-full grid md:grid-cols-2 bg-[#181816]">
+    <div className="min-h-screen w-full grid md:grid-cols-2">
         {/* Brand side — charcoal/espresso with warm brass light */}
         <section className="login-brand hidden md:flex min-h-screen flex-col justify-between p-12 text-white relative overflow-hidden">
           <div className="relative z-10 border-b border-white/10 pb-8">
@@ -74,8 +74,8 @@ export default function Login() {
           <p className="relative z-10 text-caption text-white/40">Smart Cafe Table QR Menu & Ordering Management System v1.0</p>
         </section>
 
-        {/* Form side — ivory background and a clean white card */}
-        <section className="flex min-h-screen items-center justify-center bg-[#f8f6f1] dark:bg-cafe-950 p-6 sm:p-12">
+        {/* Form side — ivory veil over the site banner background, clean white card */}
+        <section className="flex min-h-screen items-center justify-center bg-[#f8f6f1]/80 dark:bg-cafe-950/75 p-6 sm:p-12">
           <div className="w-full max-w-sm">
             <div className="md:hidden flex items-center gap-2 mb-8 justify-center">
               <img src="/logo.png" alt="G.D. & Co. Cafe logo" className="h-12 w-12 rounded-full object-cover bg-[#f8f6f1] shadow" />
