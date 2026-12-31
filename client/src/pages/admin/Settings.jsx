@@ -281,27 +281,10 @@ function SystemTab() {
   const confirm = useConfirm();
   const [info, setInfo] = useState(null);
   const [restoring, setRestoring] = useState(false);
-  const [resetting, setResetting] = useState(false);
   const fileRef = useRef();
   useEffect(() => { api.get('/system/info').then(setInfo).catch(e => toast.error(e.message)); }, [toast]);
 
   const doBackup = () => download('/system/backup', `cafe-backup-${new Date().toISOString().slice(0, 10)}.json`).catch(e => toast.error(e.message));
-
-  const doResetDemo = async () => {
-    const ok = await confirm({
-      title: 'Reset demo orders & customers?',
-      message: '⚠ This deletes ALL orders, bills, payments, reviews, notifications and customer profiles, frees every table, then generates a fresh 30-day demo history. Your menu, staff, tables, inventory and settings are kept. This cannot be undone.',
-      confirmText: 'Reset Demo Data', danger: true,
-    });
-    if (!ok) return;
-    setResetting(true);
-    try {
-      const r = await api.post('/system/reset-demo');
-      toast.success(r.message);
-      setInfo(await api.get('/system/info'));
-    } catch (e) { toast.error(e.message); }
-    finally { setResetting(false); }
-  };
 
   const doRestore = async (e) => {
     const file = e.target.files?.[0];
@@ -324,18 +307,6 @@ function SystemTab() {
 
   return (
     <>
-      <Section title="Demo Data" desc="Start over with a fresh set of demo orders and customers.">
-        <div className="flex flex-wrap gap-4">
-          <Button variant="danger" icon={RotateCcw} loading={resetting} onClick={doResetDemo}>
-            Reset Demo Orders & Customers
-          </Button>
-        </div>
-        <p className="text-caption text-cafe-500">
-          Clears every order, bill, payment, review, notification and customer profile, frees all tables, then
-          regenerates a fresh 30-day demo history on top of your current menu, tables and staff.
-        </p>
-      </Section>
-
       <Section title="Backup & Restore" desc="Your data lives in Cloud Firestore — download a JSON backup any time.">
         <div className="flex flex-wrap gap-4">
           <Button variant="gold" icon={Download} onClick={doBackup}>Download Backup</Button>

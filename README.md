@@ -1,19 +1,19 @@
 # ☕ Cafe QR — Smart Cafe Table QR Menu & Ordering System
 
-**Live demo:** 🌐 **[https://cafe-qr-wdwv.onrender.com](https://cafe-qr-wdwv.onrender.com/)** · Health check: [`/api/health`](https://cafe-qr-wdwv.onrender.com/api/health)
+**Live site:** 🌐 **[https://cafe-qr-wdwv.onrender.com](https://cafe-qr-wdwv.onrender.com/)** · Health check: [`/api/health`](https://cafe-qr-wdwv.onrender.com/api/health)
 
 Customers scan a per-table QR code to browse the menu and order from their phone;
 staff run the whole operation — kitchen display (KDS), billing, inventory, staff,
 reports — from one responsive dashboard, with real-time updates throughout.
 
 > Everything in this repo is **real and wired together**: working REST API, Cloud
-> Firestore database with seed data, Socket.IO real-time updates, QR generation,
+> Firestore database, Socket.IO real-time updates, QR generation,
 > PDF invoices, Excel exports, JWT auth with role-based access control, and a
 > responsive React UI — deployed live (see [Live deployment](#live-deployment)).
 
 **Contents:** [Live deployment](#live-deployment) · [Features](#features) ·
 [Tech stack](#tech-stack) · [Architecture](#architecture) · [Quick start (local)](#quick-start-local) ·
-[Demo accounts](#demo-accounts) · [Environment variables](#environment-variables) ·
+[Environment variables](#environment-variables) ·
 [Database](#database) · [API overview](#api-overview) · [Deployment](#deployment) ·
 [Security](#security-highlights)
 
@@ -24,11 +24,11 @@ reports — from one responsive dashboard, with real-time updates throughout.
 | | |
 |---|---|
 | **Live URL** | **[https://cafe-qr-wdwv.onrender.com](https://cafe-qr-wdwv.onrender.com/)** |
-| **Staff login** | `admin@aromacafe.com` / `admin123` (change after first login) |
+| **Staff login** | Create your own Super Admin account on first visit (no default password) |
 | **Customer menu** | Tables & QR → pick a table → QR Code → `https://cafe-qr-wdwv.onrender.com/#/t/<token>` |
 | **App hosting** | Render free web service, **Singapore** region (`render.yaml` Blueprint) |
 | **Server runtime** | Node.js **22** (pinned via `NODE_VERSION` env var + `.node-version`), Express serving API + built React UI on one origin |
-| **Database** | Firebase **Firestore** — project `cafe-qr-30237`, seeded demo data (7 staff users, 7 categories, 36 dishes, 12 tables, 217 orders…) |
+| **Database** | Firebase **Firestore** — project `cafe-qr-30237` (starts empty; add your own menu, tables and staff) |
 | **File uploads** | Firebase **Storage** (`cafe-qr-30237.firebasestorage.app`), local-disk fallback for dev |
 | **Credentials** | Service-account JSON passed to Render as the secret env var `GOOGLE_APPLICATION_CREDENTIALS_JSON` — **never committed to git** |
 | **Health check** | [`GET /api/health`](https://cafe-qr-wdwv.onrender.com/api/health) → `{"ok":true}` · database probe: [`GET /api/health?db=1`](https://cafe-qr-wdwv.onrender.com/api/health?db=1) (adds a real Firestore round-trip + the reason if it fails) |
@@ -56,8 +56,7 @@ To deploy your own copy the same way, follow **[DEPLOY-FREE.md](DEPLOY-FREE.md)*
 | 11 | **Reports** | Sales/items/categories/payments/GST/discounts/cancelled/inventory/staff/feedback × daily · weekly · monthly · yearly · custom, **Excel (.xlsx) + PDF export** | `pages/admin/Reports.jsx` |
 | 12 | **Notifications** | In-app centre + real-time toasts + sound for new orders, waiter/bill requests, order ready, payment, low stock, cancellations, refunds | `pages/admin/Notifications.jsx` |
 | 13 | **Settings & premium** | Multi-branch CRUD, cafe name/logo/brand colours, custom QR colours, WhatsApp link, EN/HI, happy hour, loyalty %, GST/service-charge config, dine-in/takeaway/delivery, scheduled menu windows, reservations | Settings / Tables / Menu pages |
-| 14 | **Demo data reset** | One-click wipe & regeneration of 30-day demo history (orders, bills, payments, feedback, customers), keeping menu/staff/settings | Settings → System · `POST /api/system/reset-demo` |
-| 15 | **Backup / restore** | Download a JSON backup of every Firestore collection; Super Admin restore replaces all data | Settings → System · `GET/POST /api/system/backup|restore` |
+| 14 | **Backup / restore** | Download a JSON backup of every Firestore collection; Super Admin restore replaces all data | Settings → System · `GET/POST /api/system/backup|restore` |
 
 ---
 
@@ -109,14 +108,12 @@ cafe-qr/
 │   ├── package.json
 │   ├── .env                   # you create this (git-ignored)
 │   ├── secrets/               # firebase-admin.json (git-ignored, local dev only)
-│   ├── data/cafe.db           # legacy SQLite DB (one-off import source only)
-│   ├── uploads/menu/*         # committed demo food photography
+│   ├── uploads/              # local upload fallback directory
 │   └── src/
 │       ├── index.js           # Express + Socket.IO + static serving
 │       ├── firebase.js        # Admin SDK init (env JSON / key file / ADC)
 │       ├── store.js           # async Firestore data layer (numeric ids kept)
-│       ├── importSqlite.js    # one-off SQLite → Firestore import
-│       ├── seed.js            # full demo dataset
+│       ├── cleanDemoData.js   # one-time removal of the original seeded demo dataset
 │       ├── auth.js            # JWT + RBAC + audit
 │       ├── util.js            # notify / realtime / pricing helpers
 │       └── routes/            # auth, menu, public, orders, billing, tables,
@@ -147,14 +144,11 @@ cafe-qr/
 cd server
 npm install
 
-# 2) Create config + seed demo data (30 days of orders, tables, staff, stock…)
+# 2) Create config and verify the Firestore connection
 cp ../.env.example .env
 #    …and place your Firebase service-account key at server/secrets/firebase-admin.json
 #    (Firebase Console → Project settings → Service accounts → Generate new private key)
 npm run test:firebase   # verify the Firestore connection first
-npm run seed            # add -- --force to wipe & reseed
-#    …or import an existing SQLite cafe.db instead:
-# npm run migrate:sqlite -- --dry-run   # preview counts, then drop --dry-run to import
 
 # 3) Frontend deps + build
 cd ../client
@@ -166,7 +160,7 @@ cd ../server
 npm start               # → http://localhost:3001
 ```
 
-Open **http://localhost:3001** — you'll land on the login screen.
+Open **http://localhost:3001** — on a fresh database the sign-in screen asks you to create your own Super Admin account (name, email, password). No demo accounts or default passwords exist. Then add your categories, dishes, tables and other staff from the dashboard.
 
 ### Development mode (hot reload)
 
@@ -178,30 +172,13 @@ cd client && npm run dev          # Vite on :5173 (proxies /api, /uploads, /sock
 # open http://localhost:5173
 ```
 
-> Note: `npm run migrate:sqlite` (the one-off legacy import) needs Node 22's `--experimental-sqlite` flag — the npm script already adds it. The main server/seed do not use SQLite at all.
-
-## Demo accounts
-
-Password for all demo accounts: **`admin123`** (change before any real/public use).
-
-| Role | Email |
-|------|-------|
-| Super Admin | `admin@aromacafe.com` |
-| Cafe Owner | `owner@aromacafe.com` |
-| Manager | `manager@aromacafe.com` |
-| Waiter | `waiter@aromacafe.com` |
-| Kitchen | `kitchen@aromacafe.com` |
-| Cashier | `cashier@aromacafe.com` |
-
-**Live:** log in at [https://cafe-qr-wdwv.onrender.com](https://cafe-qr-wdwv.onrender.com/) with the same credentials.
-
 ### Customer flow (no login)
 
-After seeding, print/scan a table QR — or open in a browser:
+After creating your tables, print/scan a table QR — or open in a browser:
 
 ```
 http://localhost:3001/#/t/<token>                          # local
-https://cafe-qr-wdwv.onrender.com/#/t/<token>              # live demo
+https://cafe-qr-wdwv.onrender.com/#/t/<token>              # deployed site
 ```
 
 Get a token from **Tables & QR → QR Code** (tokens live in the `tables` collection in Firestore).
@@ -220,17 +197,15 @@ Copy `.env.example` → `server/.env`:
 | `JWT_EXPIRES` | `12h` | Token lifetime |
 | `PUBLIC_URL` | auto (request host) | Origin baked into QR codes — set to your https domain, e.g. `https://cafe-qr-wdwv.onrender.com` |
 | `CORS_ORIGIN` | *(unset = same-origin only)* | Comma-separated origins allowed to call the API from another site. The SPA is served from the same origin, so leave it empty unless you host the UI elsewhere |
-| `APP_TIMEZONE` | `Asia/Kolkata` | Cafe-local time for happy hour, demo data and daily reports (sets `TZ` unless `TZ` is already set) |
+| `APP_TIMEZONE` | `Asia/Kolkata` | Cafe-local time for happy hour and daily reports (sets `TZ` unless `TZ` is already set) |
 | `LOGIN_RATE_LIMIT` | `20` | Failed-or-successful sign-in attempts allowed per client IP per 15 minutes |
-| `VITE_SHOW_DEMO_LOGINS` | *(unset)* | Build-time flag (client). `true` shows the demo account buttons on the sign-in page. Only the live demo sets it |
 | `VITE_API_TARGET` | `http://localhost:3001` | Client dev server only: where `/api` and `/socket.io` are proxied |
-| `FIREBASE_PROJECT_ID` | from key file | Firestore project (live demo: `cafe-qr-30237`) |
+| `FIREBASE_PROJECT_ID` | from key file | Firestore project (`cafe-qr-30237`) |
 | `GOOGLE_APPLICATION_CREDENTIALS` | `server/secrets/firebase-admin.json` | Service-account key **file path** (local dev; on Render use a Secret File, e.g. `/etc/secrets/firebase-admin.json`). A raw JSON string here is also accepted |
 | `GOOGLE_APPLICATION_CREDENTIALS_JSON` | — | Service-account key as raw JSON — the way to pass it on Render (see `DEPLOY-FREE.md`); `FIREBASE_SERVICE_ACCOUNT_JSON` is also accepted |
-| `FIREBASE_STORAGE_BUCKET` | `<project>.firebasestorage.app` | Uploads bucket (live demo: `cafe-qr-30237.firebasestorage.app`) |
-| `UPLOAD_DIR` | `server/uploads` | Local fallback + committed demo dish images |
+| `FIREBASE_STORAGE_BUCKET` | `<project>.firebasestorage.app` | Uploads bucket (`cafe-qr-30237.firebasestorage.app`) |
+| `UPLOAD_DIR` | `server/uploads` | Local upload fallback directory |
 | `CLIENT_DIST` | `client/dist` | Built UI served by Express |
-| `SEED_ADMIN_*` | demo | Credentials created by the seed. In production, set `SEED_ADMIN_PASSWORD` before seeding: the server warns when the public demo password `admin123` would be used |
 
 Firebase credential resolution order in `server/src/firebase.js`: JSON env vars → raw-JSON/path in `GOOGLE_APPLICATION_CREDENTIALS` → local `server/secrets/firebase-admin.json` → Application Default Credentials (Cloud Run/emulator).
 
@@ -238,9 +213,9 @@ Firebase credential resolution order in `server/src/firebase.js`: JSON env vars 
 
 ## Database
 
-* **Cloud Firestore** is the live database (collections mirror the old tables; `orders` embed their `items`, `bills` carry an `orderIds` array, and `unique_keys` holds one claim document per unique email / phone / coupon code / category slug / table number / open table session / order→bill link so concurrent requests cannot create duplicates). Populate it with `npm run seed`, or import the legacy SQLite database once with `npm run migrate:sqlite` (preview first with `--dry-run`). Numeric ids, 1/0 flags and ISO timestamps were preserved, so the API/frontend shapes are unchanged. Legacy reference schemas: `database/schema.sqlite.sql`, `database/schema.postgresql.sql`.
+* **Cloud Firestore** is the live database (collections mirror the old tables; `orders` embed their `items`, `bills` carry an `orderIds` array, and `unique_keys` holds one claim document per unique email / phone / coupon code / category slug / table number / open table session / order→bill link so concurrent requests cannot create duplicates). Legacy reference schemas: `database/schema.sqlite.sql`, `database/schema.postgresql.sql`.
 * **Backup / restore** — Settings → System: download a JSON backup of every collection, or restore one (Super Admin only; replaces all current data).
-* **Reset demo data** — Settings → System → *Demo Data* (Owner / Super Admin): deletes every order, bill, payment, review, notification and customer profile, frees all tables, then regenerates a fresh 30-day demo history on top of your current menu, tables and staff. Menu, staff, inventory, reservations and settings are kept. API: `POST /api/system/reset-demo`.
+* **Demo data removal** — on first startup after deploying this version, the server detects the original seeded demo dataset (demo staff accounts, menu, customers, orders, suppliers) and removes it once, leaving the database clean for your own data. A one-time marker prevents it from ever running again. You can also run `cd server && npm run clean:demo` manually.
 
 ---
 
@@ -268,7 +243,7 @@ customers   CRUD + /stats /feedback  ·  /coupons CRUD + /validate
 reports     /sales /items /categories /payments /gst /discounts /cancelled
             /inventory /staff /feedback  ·  /export?type=…&format=xlsx|pdf
 notifications  GET /  GET /count  PATCH /:id/read  POST /read-all
-settings    GET|PUT /  POST /logo  /branches…  /system/info|backup|restore|reset-demo
+settings    GET|PUT /  POST /logo  /branches…  /system/info|backup|restore
 dashboard   GET /api/dashboard
 health      GET /api/health              # → {"ok":true}  (liveness, no DB)
             GET /api/health?db=1         # → + {"db":{"ok":true,ms}} or 503 with code+hint
@@ -300,14 +275,12 @@ cd client && npm run build   # production bundle
 
 The server tests cover the billing, ordering, table-claim and security regressions, including refund → merge → re-pay loyalty, dashboard happy hour, CSP/CORS headers, immediate staff deactivation, sign-in rate limiting, and the cafe timezone.
 
-Manual API checks (local server running, or against the live demo):
+Manual API checks (local server running, or against your deployment):
 
 ```bash
 curl -s localhost:3001/api/health
+curl -s localhost:3001/api/auth/setup        # {"needsSetup":true} when no staff account exists yet
 curl -s https://cafe-qr-wdwv.onrender.com/api/health
-curl -s -X POST localhost:3001/api/auth/login \
-  -H 'Content-Type: application/json' \
-  -d '{"email":"admin@aromacafe.com","password":"admin123"}'
 # is the app down, or the database/credentials?
 curl -s https://cafe-qr-wdwv.onrender.com/api/health?db=1
 cd server && PUBLIC_URL=https://cafe-qr-wdwv.onrender.com npm run doctor   # same, pretty-printed
@@ -326,7 +299,7 @@ status plus a short hint, e.g.
 ```
 
 `RESOURCE_EXHAUSTED` — the free (Spark) daily allowance is used up — is the
-usual reason a demo deployment starts answering 5xx (every read fails, so the
+usual reason a deployment starts answering 5xx (every read fails, so the
 login does too; enable Blaze in *Project settings → Usage and billing* to lift
 the hard stop, the free allowance still applies, or wait for the 08:00 UTC
 reset); `UNAUTHENTICATED` / `PERMISSION_DENIED` mean
@@ -341,7 +314,7 @@ longer lock everyone out of the dashboard.
 
 ## Deployment
 
-### Option 1 — Render free tier (live demo setup, recommended)
+### Option 1 — Render free tier (recommended)
 
 One-click Blueprint from `render.yaml` in the repo root:
 

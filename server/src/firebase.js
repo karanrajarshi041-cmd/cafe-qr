@@ -138,7 +138,7 @@ const { serviceAccount, source, badCredential } = useEmulator
 if (!process.env.FIREBASE_PROJECT_ID && serviceAccount && serviceAccount.project_id) {
   process.env.FIREBASE_PROJECT_ID = serviceAccount.project_id;
 }
-const projectId = process.env.FIREBASE_PROJECT_ID || (useEmulator ? 'demo-cafe-qr' : undefined);
+const projectId = process.env.FIREBASE_PROJECT_ID || (useEmulator ? 'cafe-qr-local' : undefined);
 
 // Storage bucket: explicit env wins, else the conventional
 // `<project>.firebasestorage.app` bucket for this project.

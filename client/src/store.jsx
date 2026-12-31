@@ -157,26 +157,16 @@ export function RealtimeProvider({ children }) {
     const onCount = ({ count }) => setUnread(count);
     const onOrder = () => bump();
     const onTableReq = () => bump();
-    const onReset = (summary) => {
-      bump();
-      setUnread(0);
-      api.get('/notifications/count').then(d => setUnread(d.count)).catch(e => console.warn('[background refresh failed]', e && e.message));
-      if (!location.hash.startsWith('#/settings')) {
-        toast.info(`Demo data was reset — ${summary?.orders ?? 'fresh'} orders regenerated`);
-      }
-    };
     s.on('notification', onNotify);
     s.on('notification:count', onCount);
     s.on('order:update', onOrder);
     s.on('table:request', onTableReq);
     s.on('table:update', onOrder);
     s.on('orders:changed', onOrder);
-    s.on('demo:reset', onReset);
     return () => {
       s.off('notification', onNotify); s.off('notification:count', onCount);
       s.off('order:update', onOrder); s.off('table:request', onTableReq);
       s.off('table:update', onOrder); s.off('orders:changed', onOrder);
-      s.off('demo:reset', onReset);
     };
   }, [bump, toast]);
 

@@ -10,7 +10,7 @@ npm-debug.log
 # Built artifacts are produced inside the image
 client/dist
 
-# SQLite sidecar files (cafe.db itself is committed and copied explicitly)
+# Legacy SQLite sidecar files
 server/data/*.db-wal
 server/data/*.db-shm
 server/data/*.db-journal
