@@ -10,9 +10,8 @@ const path = require('path');
 const multer = require('multer');
 const store = require('../store');
 const { requireAuth, requireRole, audit, invalidateUserCache } = require('../auth');
-const { getSettings, invalidateSettings, notify, getIO } = require('../util');
+const { getSettings, invalidateSettings, notify } = require('../util');
 const { invalidateMenuCache } = require('./public');
-const { resetDemoData } = require('../demoData');
 
 const router = express.Router();
 const ah = store.ah;
@@ -238,26 +237,5 @@ router.post('/system/restore', requireAuth, requireRole('super_admin'), (req, re
     }
   });
 });
-
-/** POST /api/system/reset-demo — wipe & regenerate demo orders/customers (owner+). */
-router.post('/system/reset-demo', requireAuth, requireRole(...OWNER), ah(async (req, res) => {
-  try {
-    const summary = await resetDemoData();
-    await audit(req, 'demo_reset', `Demo data regenerated (${summary.orders} orders, ${summary.customers} customers)`);
-    await notify('system', 'Demo data reset', `${req.user.name} regenerated the demo orders & customers`, null);
-    const io = getIO();
-    if (io) {
-      io.to('staff').emit('orders:changed');
-      io.to('staff').emit('demo:reset', summary);
-    }
-    res.json({
-      message: `Demo data reset — ${summary.orders} orders and ${summary.customers} customers regenerated`,
-      summary,
-    });
-  } catch (e) {
-    const badInput = /^Add at least one/.test(e.message || '');
-    res.status(badInput ? 400 : 500).json({ error: badInput ? e.message : 'Reset failed: ' + e.message });
-  }
-}));
 
 module.exports = router;

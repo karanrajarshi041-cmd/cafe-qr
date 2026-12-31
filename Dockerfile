@@ -14,9 +14,6 @@
 # ---- Build stage: compile the React frontend ----
 FROM node:22-bookworm AS build
 WORKDIR /build
-# Set to "true" only for a public demo instance (shows the demo sign-in buttons).
-ARG VITE_SHOW_DEMO_LOGINS=false
-ENV VITE_SHOW_DEMO_LOGINS=$VITE_SHOW_DEMO_LOGINS
 COPY client ./client
 RUN cd client && npm ci && npm run build
 
@@ -30,10 +27,8 @@ WORKDIR /app
 COPY server/package.json server/package-lock.json ./server/
 RUN cd server && npm ci --omit=dev
 
-# Application code + committed demo images (legacy cafe.db is kept only as
-# the source for the one-off `npm run migrate:sqlite` import)
+# Application code + local upload fallback directory
 COPY server/src ./server/src
-COPY server/data ./server/data
 COPY server/uploads ./server/uploads
 
 # Built frontend (the server serves client/dist)

@@ -10,8 +10,7 @@
   "scripts": {
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
-    "seed": "node src/seed.js",
-    "migrate:sqlite": "node --experimental-sqlite src/importSqlite.js",
+    "clean:demo": "node src/cleanDemoData.js",
     "test:firebase": "node src/testFirebase.js",
     "doctor": "node src/healthcheck.js",
     "test": "node --test test/*.test.js",

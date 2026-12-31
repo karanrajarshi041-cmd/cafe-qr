@@ -64,8 +64,8 @@ const EXPLAIN = {
   RESOURCE_EXHAUSTED: {
     error: 'The Firestore quota for this project is used up right now, so the app cannot read or write data (this is what makes the login answer with an error).',
     hint: 'The free (Spark) tier allows ~50k reads / 20k writes / 20k deletes per day, resetting at midnight US-Pacific (08:00 UTC). '
-      + 'Fastest fix: Firebase Console → ⚙ Project settings → Usage and billing → "Modify plan" → Blaze (pay as you go) — the free daily allowance still applies and a cafe demo costs a few cents a month. '
-      + 'Whatever the plan, heavy actions like "Reset demo data", full reports/exports and long dashboard sessions burn the allowance quickly.',
+      + 'Fastest fix: Firebase Console → ⚙ Project settings → Usage and billing → "Modify plan" → Blaze (pay as you go) — the free daily allowance still applies and a small cafe costs a few cents a month. '
+      + 'Whatever the plan, heavy actions like full reports/exports and long dashboard sessions burn the allowance quickly.',
   },
   UNAVAILABLE: {
     error: 'The database is temporarily unavailable. Please try again in a moment.',

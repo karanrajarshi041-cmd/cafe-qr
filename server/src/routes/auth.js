@@ -67,6 +67,11 @@ router.post('/login', ah(async (req, res) => {
   res.json({ token: signToken(updated), user: publicUser(updated) });
 }));
 
+/** GET /api/auth/setup — whether the first super admin still needs to be created. */
+router.get('/setup', ah(async (_req, res) => {
+  res.json({ needsSetup: (await store.countCollection('users')) === 0 });
+}));
+
 /** POST /api/auth/register — open only for the very first account (becomes super_admin). */
 router.post('/register', ah(async (req, res) => {
   const userCount = await store.countCollection('users');

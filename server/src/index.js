@@ -19,6 +19,7 @@ const { JWT_SECRET, optionalAuth, getCachedUser } = require('./auth');
 const { setIO, unreadCount, getOrder } = require('./util');
 const { describeDatabaseError } = require('./dbErrors');
 const { probeFirestore } = require('./firebase');
+const { maybeCleanDemoData } = require('./cleanDemoData');
 
 const PORT = Number(process.env.PORT) || 3001;
 const app = express();
@@ -200,13 +201,11 @@ if (require.main === module) {
     console.log(`\n  ☕ Cafe QR server running → open in your browser: http://localhost:${PORT}`);
     console.log(`  → API:        http://localhost:${PORT}/api/health`);
     console.log(`  → Frontend:   ${hasClient ? `served from ${CLIENT_DIST}` : 'not built (run npm run build in client/)'}`);
-    console.log(`  → Database:   Cloud Firestore (project: ${process.env.FIREBASE_PROJECT_ID || '(from service account)'})`);
-    if (process.env.NODE_ENV !== 'production') {
-      console.log(`  → Default login: ${process.env.SEED_ADMIN_EMAIL || 'admin@aromacafe.com'} / ${process.env.SEED_ADMIN_PASSWORD || 'admin123'}\n`);
-    } else if (!process.env.SEED_ADMIN_PASSWORD) {
-      console.warn('[security] SEED_ADMIN_PASSWORD is not set. Seeded accounts use the public demo password "admin123". '
-        + 'Set SEED_ADMIN_PASSWORD before seeding a real cafe, then change it from the Staff page.');
-    }
+    console.log(`  → Database:   Cloud Firestore (project: ${process.env.FIREBASE_PROJECT_ID || '(from service account)'})\n`);
+
+    // Remove the original seeded demo dataset once on first boot, so the
+    // deployed site never keeps fictional staff accounts, menus or orders.
+    maybeCleanDemoData();
 
     // Prove the database really works, instead of discovering it on the first
     // login attempt. A broken key / wrong project / exhausted quota would

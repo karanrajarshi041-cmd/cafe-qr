@@ -2,7 +2,7 @@
 
 > **✅ LIVE (28 Dec 2026): [https://cafe-qr-wdwv.onrender.com](https://cafe-qr-wdwv.onrender.com/)**
 > Health check verified: [`/api/health`](https://cafe-qr-wdwv.onrender.com/api/health) → `{"ok":true}`.
-> Staff login: `admin@aromacafe.com` / `admin123` (change after first login).
+> First launch: create your own Super Admin account on the sign-in screen (no default password).
 >
 > **Corrected 2026-12-28** after the Render error
 > `field nodeVersion not found in type file.Service`, a Firebase-key bug that
@@ -16,7 +16,7 @@ This app is **not** a static website, so it is not “hosted on Firebase”:
 
 | Piece | Lives on | Why |
 |---|---|---|
-| Database (menu, orders, users, tables…) | **Firebase Firestore** | Already seeded ✅ |
+| Database (menu, orders, users, tables…) | **Firebase Firestore** | Demo dataset removed on first start; add your own data |
 | Dish/logo uploads | **Firebase Storage** | Bucket configured by env var |
 | App server: Express API + Socket.IO + the built React UI | **Render** (free web service) | Firebase Hosting (Spark) cannot run a Node server / websockets |
 
@@ -32,15 +32,13 @@ Your log proves the Firebase half is finished:
 
 ```
 npm run test:firebase   →  Firebase connection successful · Project: cafe-qr-30237
-npm run seed            →  ✅ Seed complete: users 7, categories 7, dishes 36,
-                           tables 12, orders 217, bills 213, customers 6 …
-                           🔐 admin@aromacafe.com / admin123
 ```
 
 That means: Firestore DB created, service-account key copied to
-`server/secrets/firebase-admin.json`, connection tested, demo data written
-**to the cloud**. Render will read that same cloud database — you do **not**
-seed again on Render, and never run `seed --force` (it wipes everything).
+`server/secrets/firebase-admin.json`, and the connection tested. Render reads
+that same cloud database. The originally seeded demo dataset is removed
+automatically once on the first server start after this update (`[setup] Removed
+seeded demo data` in the Render logs).
 
 (The `npm warn deprecated …` / “3 vulnerabilities” lines during
 `npm install` are warnings only — install succeeded. Do **not** run
@@ -101,23 +99,22 @@ Your URL is assigned by Render (live example:
 shows you). **First visit can take ~50 s** — free services sleep when
 idle; that one wake-up is normal, later loads are fast.
 
-- Login: **`admin@aromacafe.com` / `admin123`**
-  (same password: `owner@`, `manager@`, `waiter@`, `kitchen@`, `cashier@aromacafe.com`)
-- Change the admin password after first login (Staff → your account).
+- First visit: **Set up your cafe** → create your own Super Admin (name, email,
+  password). No demo accounts or default passwords exist.
+- Then create your categories, dishes, tables and additional staff from the dashboard.
 
 ### Step 4 · Set `PUBLIC_URL`, redeploy once
 
 Dashboard → service → **Environment** → `PUBLIC_URL` =
-`https://<your-exact-render-url>` (live demo: `https://cafe-qr-wdwv.onrender.com`)
+`https://<your-exact-render-url>`
 → **Manual Deploy → Deploy latest commit**.
 
-This is the domain baked into QR codes. (Table QRs already seeded in
-Firestore keep working — tokens don’t change; only the domain prefix does,
-and the server also falls back to the request host if unset.)
+This is the domain baked into QR codes (the server also falls back to the
+request host if unset).
 
 ### Step 5 · Test the customer QR flow
 
-Admin → **Tables & QR** → pick table **T1** → **QR Code** → open/scan it.
+Admin → **Tables & QR** → create a table → **QR Code** → open/scan it.
 You should land on `https://<your-url>/#/t/<token>` → menu → add item →
 place order → watch it appear live in **Orders** (kitchen board).
 
@@ -130,12 +127,10 @@ Handy to verify before/after Render. Same-origin build — no Vite proxy needed:
 ```bash
 cd ~/cafe-qr/client && npm install && npm run build
 cd ../server && npm start          # reads server/secrets/firebase-admin.json
-# open in phone browser: http://localhost:3001   → login admin@aromacafe.com / admin123
+# open in phone browser: http://localhost:3001   → create your Super Admin on first launch
 ```
 
-Node 24 from `nodejs-lts` is fine for the server. Only the one-off
-`npm run migrate:sqlite` (old SQLite → Firestore import, already done via
-seed) needs Node 22’s `--experimental-sqlite` flag — ignore it now.
+Node 24 from `nodejs-lts` is fine for the server.
 
 ---
 
@@ -192,18 +187,14 @@ seed) needs Node 22’s `--experimental-sqlite` flag — ignore it now.
 | Login shows **`Internal server error`** (or a `Database …` toast) | The app is up but Firestore rejected a request. Open **`/api/health?db=1`** in a browser (or run `PUBLIC_URL=https://… npm run doctor` in `server/`) — it returns the exact reason + hint: `RESOURCE_EXHAUSTED` = the free (Spark) quota is used up — **every** read/write fails, so login errors too. Enable Blaze (Project settings → Usage and billing; the free daily allowance still applies) or wait for the reset at midnight US-Pacific = 08:00 UTC, `UNAUTHENTICATED`/`PERMISSION_DENIED` = service-account key revoked or missing `Cloud Datastore User` role, `NOT_FOUND` = wrong/absent `FIREBASE_PROJECT_ID`. The Render Logs show the same code next to `[ERROR]`. |
 | First load hangs ~50 s, then works | Normal free-tier sleep/wake. |
 | QR opens wrong domain | Step 4 (`PUBLIC_URL`) not set/redeployed. Use the exact `https://…onrender.com` URL. |
-| “Database already seeded” if you re-run seed | Expected — data is already in cloud Firestore. Only use `--force` if you truly want a wipe. |
-| Site loads but dish photos missing after fresh uploads | Set `FIREBASE_STORAGE_BUCKET`; uploads fall back to local disk on Render’s ephemeral filesystem and vanish on redeploy. Committed demo photos always work. |
+| Site loads but dish photos missing after fresh uploads | Set `FIREBASE_STORAGE_BUCKET`; uploads fall back to local disk on Render’s ephemeral filesystem and vanish on redeploy. |
 
 ## Security checklist
 
-- Set `SEED_ADMIN_PASSWORD` before the first seed. The demo password `admin123` is only for the public demo.
-- The sign-in buttons are hidden unless the client was built with `VITE_SHOW_DEMO_LOGINS=true` (the Render blueprint sets it for the live demo only; remove it for a real cafe).
 - `APP_TIMEZONE` is set to `Asia/Kolkata` by the blueprint so happy hour and reports use cafe time.
-
 - [ ] Key file **never** committed: `server/secrets/` is git-ignored — in Termux, `git status` in `~/cafe-qr` must show a clean tree (no `admin.json`).
 - [ ] Never screenshot/share the service-account JSON; if it was shared, rotate it in Firebase Console → Service accounts (generate new key, delete old, redeploy with new JSON).
-- [ ] Change demo passwords (`admin123`) before sharing the link beyond friends.
+- [ ] Use a strong, unique password for your Super Admin account (created from the sign-in screen on first launch).
 - [ ] Firestore rules can stay production/deny-all: the browser never talks to Firestore directly — only the server (Admin SDK) does.
 
 ## Option B — Google Cloud Run instead of Render (optional, later)

@@ -25,9 +25,7 @@ services:
     # (set below) is also applied during the build step, and npm then skips
     # devDependencies — but vite/tailwind are devDependencies, so without it
     # the build dies with "sh: vite: not found" / exit status 127.
-    # VITE_SHOW_DEMO_LOGINS=true keeps the public demo sign-in buttons on this
-    # live demo instance only. Remove it for a real cafe.
-    buildCommand: cd client && npm install --include=dev && VITE_SHOW_DEMO_LOGINS=true npm run build && cd ../server && npm install
+    buildCommand: cd client && npm install --include=dev && npm run build && cd ../server && npm install
     # Run: start the Express + Socket.IO server (it serves the built frontend too).
     # Do NOT set PORT yourself — Render injects it (the server reads it).
     startCommand: cd server && npm start
@@ -38,7 +36,7 @@ services:
         value: "22"
       - key: NODE_ENV
         value: production
-      # Cafe-local time for happy hour, demo data and daily reports.
+      # Cafe-local time for happy hour and daily reports.
       - key: APP_TIMEZONE
         value: Asia/Kolkata
       - key: JWT_SECRET
@@ -60,4 +58,4 @@ services:
       - key: GOOGLE_APPLICATION_CREDENTIALS_JSON
         sync: false
       - key: PUBLIC_URL
-        sync: false # ← after first deploy, set this to your https://*.onrender.com URL (live demo: https://cafe-qr-wdwv.onrender.com)
+        sync: false # ← after first deploy, set this to your https://*.onrender.com URL
