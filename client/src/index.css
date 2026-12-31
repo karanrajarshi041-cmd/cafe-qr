@@ -142,8 +142,8 @@
        its edges melt softly into the blurred fill behind it */
     filter: saturate(1.08) blur(1.5px);
   }
-  /* Portrait screens (phones): the portrait board `contain`s to ~55% of
-     the screen height, so its top/bottom edges land mid-screen — a hard
+  /* Portrait screens (phones): the 9:16 portrait board `contain`s to
+     ~80% of the screen height, so its top/bottom edges land mid-screen — a hard
      rectangular poster edge against the blurred fill. Size the element
      to the painted artwork itself (instead of the full screen) and fade
      its top/bottom edges with a mask, so the artwork melts into the fill
@@ -156,7 +156,7 @@
       inset: auto;
       top: 50%; left: 0; right: 0;
       width: 100%; height: auto; max-height: 100%;
-      aspect-ratio: 913 / 1088; /* cafe-banner-portrait.* */
+      aspect-ratio: 756 / 1344; /* cafe-banner-portrait.* (9:16 phone artwork) */
       transform: translateY(-50%);
       -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 12%, #000 88%, transparent 100%);
       mask-image: linear-gradient(to bottom, transparent 0%, #000 12%, #000 88%, transparent 100%);

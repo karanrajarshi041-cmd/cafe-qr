@@ -14,11 +14,11 @@ import React from 'react';
  * portrait phone it would `contain` to a thin strip in the middle of the
  * screen while the blurred `cover` copy behind it zoomed into a giant,
  * cropped slice of the lettering — the "background doesn't fit on
- * mobile" breakage. Portrait screens get the stacked portrait board
- * (913×1088, previously only used on the login panel) instead, so the
- * whole artwork fits the tall screen the same way the wide board fits
- * a desktop. Browsers download only the matching source, and re-pick
- * when the device rotates.
+ * mobile" breakage. Portrait screens get the tall 9:16 phone board
+ * (cafe-banner-portrait.*, 756×1344) instead, so the whole artwork
+ * fits the tall screen the same way the wide board fits a desktop.
+ * Browsers download only the matching source, and re-pick when the
+ * device rotates.
  */
 export default function AmbientBackground() {
   return (
