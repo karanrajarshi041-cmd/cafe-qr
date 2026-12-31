@@ -97,14 +97,29 @@
   /* ------------------------------------------------------------------------
      5 · AMBIENT LIGHT — warm glow layer + card glows
      ------------------------------------------------------------------------ */
-  .ambient-bg { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+  /* dvh (dynamic viewport height) after the 100vh/inset fallback: on
+     mobile the browser URL bar shows/hides while scrolling, and plain
+     100vh/inset measures the screen *including* the area under that bar —
+     so the fixed background was cropped at the bottom (or left a gap when
+     the bar hid). dvh always matches the *visible* viewport. Identical
+     to vh on desktop, where the bar never moves. */
+  .ambient-bg {
+    position: fixed; inset: 0;
+    height: 100vh;
+    height: 100dvh;
+    z-index: -1; overflow: hidden; pointer-events: none;
+  }
 
   /* Café banner — site-wide background (every page via Ambient.jsx).
      The banner photo is veiled with the same warm cream as the Orders/KDS
      background (cafe-50 #f8f6f1 in light mode, #181816 in dark mode):
      lighter at the top, stronger where content sits — so the banner reads
      as a soft golden watermark behind the UI, never competing with text.
-     To make it more / less visible, lower / raise the cream alpha below. */
+     To make it more / less visible, lower / raise the cream alpha below.
+     Artwork is chosen by orientation in Ambient.jsx (<picture> media):
+     the wide board on landscape screens, the stacked portrait board on
+     portrait screens — a wide board can never fit a tall phone screen
+     (contain = thin centre strip, cover = giant cropped lettering). */
   .cafe-banner { position: absolute; inset: 0; overflow: hidden; }
   .cafe-banner-fill, .cafe-banner-main {
     position: absolute; inset: 0;
@@ -126,6 +141,26 @@
     /* slight softness so the banner's own lettering becomes texture and
        its edges melt softly into the blurred fill behind it */
     filter: saturate(1.08) blur(1.5px);
+  }
+  /* Portrait screens (phones): the portrait board `contain`s to ~55% of
+     the screen height, so its top/bottom edges land mid-screen — a hard
+     rectangular poster edge against the blurred fill. Size the element
+     to the painted artwork itself (instead of the full screen) and fade
+     its top/bottom edges with a mask, so the artwork melts into the fill
+     with no visible rectangle. The centre (logo + name) stays fully
+     opaque; only the extreme top/bottom of the artwork ghost out, which
+     suits a veiled background watermark. Landscape/desktop is untouched:
+     there the wide board fills the screen edge-to-edge, so no edge shows. */
+  @media (orientation: portrait) {
+    .cafe-banner-main {
+      inset: auto;
+      top: 50%; left: 0; right: 0;
+      width: 100%; height: auto; max-height: 100%;
+      aspect-ratio: 913 / 1088; /* cafe-banner-portrait.* */
+      transform: translateY(-50%);
+      -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 12%, #000 88%, transparent 100%);
+      mask-image: linear-gradient(to bottom, transparent 0%, #000 12%, #000 88%, transparent 100%);
+    }
   }
   .cafe-banner-wash {
     position: absolute; inset: 0;

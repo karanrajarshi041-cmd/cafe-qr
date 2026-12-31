@@ -8,6 +8,17 @@ import React from 'react';
  * fighting the text. Above it, three blurred orbs (gold / warm brown /
  * soft rose) drift very slowly, plus a gentle vignette.
  * Static under prefers-reduced-motion (see index.css).
+ *
+ * The banner is art-directed by orientation (see the <picture> sources
+ * below): the wide 1600×785 board only fits landscape screens. On a
+ * portrait phone it would `contain` to a thin strip in the middle of the
+ * screen while the blurred `cover` copy behind it zoomed into a giant,
+ * cropped slice of the lettering — the "background doesn't fit on
+ * mobile" breakage. Portrait screens get the stacked portrait board
+ * (913×1088, previously only used on the login panel) instead, so the
+ * whole artwork fits the tall screen the same way the wide board fits
+ * a desktop. Browsers download only the matching source, and re-pick
+ * when the device rotates.
  */
 export default function AmbientBackground() {
   return (
@@ -20,13 +31,19 @@ export default function AmbientBackground() {
           banner ends)
         - .cafe-banner-main — the whole banner fitted inside the screen
           (contain: nothing cropped or expanded), sitting on top of the fill
+        The portrait <source> must come first: <picture> uses the first
+        source whose media matches.
       */}
       <div className="cafe-banner">
         <picture>
+          <source media="(orientation: portrait)" srcSet="/cafe-banner-portrait.webp" type="image/webp" />
+          <source media="(orientation: portrait)" srcSet="/cafe-banner-portrait.jpg" />
           <source srcSet="/cafe-banner.webp" type="image/webp" />
           <img className="cafe-banner-fill" src="/cafe-banner.jpg" alt="" decoding="async" />
         </picture>
         <picture>
+          <source media="(orientation: portrait)" srcSet="/cafe-banner-portrait.webp" type="image/webp" />
+          <source media="(orientation: portrait)" srcSet="/cafe-banner-portrait.jpg" />
           <source srcSet="/cafe-banner.webp" type="image/webp" />
           <img className="cafe-banner-main" src="/cafe-banner.jpg" alt="" decoding="async" />
         </picture>
