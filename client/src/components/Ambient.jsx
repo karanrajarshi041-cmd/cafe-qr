@@ -12,11 +12,23 @@ import React from 'react';
 export default function AmbientBackground() {
   return (
     <div className="ambient-bg" aria-hidden="true">
-      {/* Site-wide café banner, softened into the cream background */}
+      {/*
+        Site-wide café banner, softened into the cream background.
+        Two layers of the same image:
+        - .cafe-banner-fill — blurred, stretched to cover the WHOLE screen
+          (no blank strip at the bottom/top/sides, no hard edge where the
+          banner ends)
+        - .cafe-banner-main — the whole banner fitted inside the screen
+          (contain: nothing cropped or expanded), sitting on top of the fill
+      */}
       <div className="cafe-banner">
         <picture>
           <source srcSet="/cafe-banner.webp" type="image/webp" />
-          <img src="/cafe-banner.jpg" alt="" decoding="async" />
+          <img className="cafe-banner-fill" src="/cafe-banner.jpg" alt="" decoding="async" />
+        </picture>
+        <picture>
+          <source srcSet="/cafe-banner.webp" type="image/webp" />
+          <img className="cafe-banner-main" src="/cafe-banner.jpg" alt="" decoding="async" />
         </picture>
         <div className="cafe-banner-wash" />
       </div>
