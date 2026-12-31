@@ -71,15 +71,15 @@ function DashboardContent({ data: d }) {
               <AreaChart data={d.chart} margin={{ top: 5, right: 5, left: -18, bottom: 0 }}>
                 <defs>
                   <linearGradient id="rev" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#d99b2f" stopOpacity={0.55} />
-                    <stop offset="100%" stopColor="#d99b2f" stopOpacity={0.03} />
+                    <stop offset="0%" stopColor="#b77c3a" stopOpacity={0.55} />
+                    <stop offset="100%" stopColor="#b77c3a" stopOpacity={0.03} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(124,74,33,.12)" vertical={false} />
-                <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#a39486' }} axisLine={false} tickLine={false} />
-                <YAxis tick={{ fontSize: 11, fill: '#a39486' }} axisLine={false} tickLine={false} tickFormatter={v => `₹${v >= 1000 ? (v / 1000) + 'k' : v}`} />
-                <Tooltip formatter={(v) => [inr(v), 'Revenue']} contentStyle={{ borderRadius: 12, border: '1px solid #e7d5b5', fontSize: 12 }} />
-                <Area type="monotone" dataKey="revenue" stroke="#b47133" strokeWidth={2.5} fill="url(#rev)" />
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(101,92,81,.16)" vertical={false} />
+                <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#7f7669' }} axisLine={false} tickLine={false} />
+                <YAxis tick={{ fontSize: 11, fill: '#7f7669' }} axisLine={false} tickLine={false} tickFormatter={v => `₹${v >= 1000 ? (v / 1000) + 'k' : v}`} />
+                <Tooltip formatter={(v) => [inr(v), 'Revenue']} contentStyle={{ borderRadius: 12, border: '1px solid #e3dcd3', fontSize: 12 }} />
+                <Area type="monotone" dataKey="revenue" stroke="#9c652f" strokeWidth={2.5} fill="url(#rev)" />
               </AreaChart>
             </ResponsiveContainer>
           </div>

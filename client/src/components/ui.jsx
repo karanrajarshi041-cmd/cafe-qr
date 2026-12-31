@@ -22,7 +22,7 @@ export const cx = (...a) => a.filter(Boolean).join(' ');
 export function Button({ children, variant = 'primary', size = 'md', loading, progress, magnetic, icon: Icon, className, style, onMouseMove, onMouseLeave, ...p }) {
   const variants = {
     primary: 'bg-cafe-800 text-white hover:bg-cafe-900 shadow-sm',
-    gold: 'bg-gold text-cafe-950 hover:bg-gold/90 shadow-sm',
+    gold: 'bg-gold-dark text-white hover:bg-[#855526] shadow-sm',
     secondary: 'bg-cafe-100 text-cafe-900 hover:bg-cafe-200 dark:bg-cafe-900 dark:text-cafe-100 dark:hover:bg-cafe-800',
     outline: 'border border-cafe-300 text-cafe-800 hover:bg-cafe-50 dark:border-cafe-700 dark:text-cafe-200 dark:hover:bg-cafe-900',
     ghost: 'text-cafe-700 hover:bg-cafe-100 dark:text-cafe-300 dark:hover:bg-cafe-900',
@@ -107,7 +107,7 @@ export function SearchInput({ value, onChange, placeholder = 'Search…', classN
         <div
           className={cx(
             'flex items-center overflow-hidden rounded-xl border bg-white/80 dark:bg-cafe-900/80 backdrop-blur transition-all duration-300 ease-[cubic-bezier(.34,1.4,.64,1)]',
-            open ? 'w-full sm:w-72 border-gold/70 shadow-[0_0_0_3px_rgba(217,155,47,.15)]' : 'w-10 h-10 justify-center border-cafe-200 dark:border-cafe-800 cursor-pointer hover:border-gold'
+            open ? 'w-full sm:w-72 border-gold/70 shadow-[0_0_0_3px_rgba(183,124,58,.18)]' : 'w-10 h-10 justify-center border-cafe-200 dark:border-cafe-800 cursor-pointer hover:border-gold'
           )}
           style={{ height: open ? undefined : 40 }}
           onClick={() => !open && setOpen(true)}

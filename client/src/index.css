@@ -16,14 +16,14 @@
     /* 3 · 4 font sizes */
     --fs-caption: 12px; --fs-body: 14px; --fs-title: 20px; --fs-display: 32px;
     /* 5 · Ambient light palette (warm café) */
-    --ambient-gold: 217, 155, 47;
-    --ambient-warm: 193, 133, 63;
-    --ambient-rose: 224, 122, 95;
+    --ambient-gold: 183, 124, 58;
+    --ambient-warm: 111, 78, 48;
+    --ambient-rose: 180, 130, 105;
   }
 
   html { -webkit-tap-highlight-color: transparent; }
   body {
-    @apply bg-cafe-50 text-cafe-950 font-sans antialiased dark:bg-[#16110c] dark:text-cafe-100;
+    @apply bg-cafe-50 text-cafe-950 font-sans antialiased dark:bg-[#181816] dark:text-cafe-100;
     font-size: var(--fs-body);
     /* 5 · Ambient light — soft warm wash behind everything (Ambient.jsx adds the orbs) */
     background-image:
@@ -39,8 +39,8 @@
 
   ::-webkit-scrollbar { width: 8px; height: 8px; }
   ::-webkit-scrollbar-track { background: transparent; }
-  ::-webkit-scrollbar-thumb { background: rgba(124, 74, 33, 0.25); border-radius: 8px; }
-  ::-webkit-scrollbar-thumb:hover { background: rgba(124, 74, 33, 0.45); }
+  ::-webkit-scrollbar-thumb { background: rgba(101, 92, 81, 0.30); border-radius: 8px; }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(101, 92, 81, 0.50); }
 }
 
 @layer components {
@@ -67,17 +67,25 @@
      glass-3 floating (modals, sheets, menus)
      ------------------------------------------------------------------------ */
   .glass-1 {
-    @apply bg-white/60 dark:bg-white/[0.04] backdrop-blur-md border border-white/50 dark:border-white/10 shadow-glass-1;
+    @apply bg-white/80 dark:bg-white/[0.04] backdrop-blur-md border border-cafe-200/70 dark:border-white/10 shadow-glass-1;
   }
   .glass-2 {
-    @apply bg-white/75 dark:bg-cafe-950/60 backdrop-blur-xl border border-white/60 dark:border-white/10 shadow-glass-2;
+    @apply bg-white/90 dark:bg-cafe-950/60 backdrop-blur-xl border border-cafe-200/60 dark:border-white/10 shadow-glass-2;
   }
   .glass-3 {
-    @apply bg-white/85 dark:bg-cafe-950/80 backdrop-blur-2xl border border-white/70 dark:border-white/10 shadow-glass-3;
+    @apply bg-white/95 dark:bg-cafe-950/80 backdrop-blur-2xl border border-cafe-200/60 dark:border-white/10 shadow-glass-3;
   }
-  /* dark surfaces (sidebar, customer header) — glass over deep café brown */
+  /* dark surfaces (sidebar, customer header) — deep charcoal/espresso */
   .glass-dark {
-    @apply bg-cafe-950/80 dark:bg-black/50 backdrop-blur-2xl border-white/10;
+    @apply bg-cafe-950/95 dark:bg-black/60 backdrop-blur-2xl border-white/10;
+  }
+
+  /* Login brand panel: subtle warm light over deep espresso/charcoal. */
+  .login-brand {
+    background:
+      radial-gradient(circle at 12% 8%, rgba(183, 124, 58, 0.28), transparent 34%),
+      radial-gradient(circle at 88% 92%, rgba(183, 124, 58, 0.18), transparent 38%),
+      linear-gradient(135deg, #2f251b 0%, #221d18 48%, #181816 100%);
   }
 
   /* ------------------------------------------------------------------------
@@ -94,7 +102,7 @@
   /* vignette — keeps edges calm so content stays the focus */
   .ambient-vignette {
     position: absolute; inset: 0;
-    background: radial-gradient(ellipse at center, transparent 55%, rgba(59, 35, 20, 0.06) 100%);
+    background: radial-gradient(ellipse at center, transparent 55%, rgba(24, 24, 22, 0.06) 100%);
   }
   .dark .ambient-vignette { background: radial-gradient(ellipse at center, transparent 55%, rgba(0, 0, 0, 0.35) 100%); }
 
@@ -129,7 +137,7 @@
   .skeleton-shimmer {
     position: relative;
     overflow: hidden;
-    background: rgba(124, 74, 33, 0.10);
+    background: rgba(101, 92, 81, 0.10);
   }
   .dark .skeleton-shimmer { background: rgba(255,255,255,0.06); }
   .skeleton-shimmer::after {

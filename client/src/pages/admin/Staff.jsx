@@ -119,7 +119,7 @@ function StaffModal({ staff, onClose, onSaved }) {
   const isNew = !staff.id;
   const [form, setForm] = useState({
     name: staff.name || '', email: staff.email || '', phone: staff.phone || '',
-    role: staff.role || 'waiter', password: '', avatar_color: staff.avatar_color || '#7c4a21',
+    role: staff.role || 'waiter', password: '', avatar_color: staff.avatar_color || '#342e28',
   });
   const [busy, setBusy] = useState(false);
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }));

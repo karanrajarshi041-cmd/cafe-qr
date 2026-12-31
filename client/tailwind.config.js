@@ -18,12 +18,13 @@ export default {
   theme: {
     extend: {
       colors: {
+        // Reference-inspired palette: charcoal/espresso, ivory, and muted brass.
         cafe: {
-          50: '#faf6f0', 100: '#f3ead9', 200: '#e7d5b5', 300: '#d9b988',
-          400: '#cb9a5c', 500: '#c1853f', 600: '#b47133', 700: '#965a2c',
-          800: '#7c4a21', 900: '#653d1d', 950: '#3b2314',
+          50: '#f8f6f1', 100: '#efebe5', 200: '#e3dcd3', 300: '#d0c8bd',
+          400: '#a79d90', 500: '#7f7669', 600: '#655c51', 700: '#4b443b',
+          800: '#342e28', 900: '#25211d', 950: '#181816',
         },
-        gold: { DEFAULT: '#d99b2f', soft: '#f5e0b3' },
+        gold: { DEFAULT: '#b77c3a', dark: '#9c652f', light: '#cca061', soft: '#e3dcd3' },
       },
       fontFamily: {
         display: ['Georgia', 'Cambria', '"Times New Roman"', 'serif'],
@@ -48,16 +49,16 @@ export default {
       },
       /* ---- 4 · Layered glass shadows + 5 · ambient glows ---- */
       boxShadow: {
-        card: '0 1px 3px rgba(59,35,20,0.08), 0 8px 24px -12px rgba(59,35,20,0.15)',
-        pop: '0 20px 50px -12px rgba(59,35,20,0.35)',
+        card: '0 1px 3px rgba(24,24,22,0.08), 0 8px 24px -12px rgba(24,24,22,0.15)',
+        pop: '0 20px 50px -12px rgba(24,24,22,0.35)',
         /* glass layers */
-        'glass-1': '0 1px 2px rgba(59,35,20,0.06), 0 4px 16px -8px rgba(59,35,20,0.12), inset 0 1px 0 rgba(255,255,255,0.5)',
-        'glass-2': '0 2px 4px rgba(59,35,20,0.08), 0 12px 32px -12px rgba(59,35,20,0.20), inset 0 1px 0 rgba(255,255,255,0.6)',
-        'glass-3': '0 4px 8px rgba(59,35,20,0.10), 0 24px 64px -16px rgba(59,35,20,0.35), inset 0 1px 0 rgba(255,255,255,0.7)',
+        'glass-1': '0 1px 2px rgba(24,24,22,0.06), 0 4px 16px -8px rgba(24,24,22,0.12), inset 0 1px 0 rgba(255,255,255,0.5)',
+        'glass-2': '0 2px 4px rgba(24,24,22,0.08), 0 12px 32px -12px rgba(24,24,22,0.20), inset 0 1px 0 rgba(255,255,255,0.6)',
+        'glass-3': '0 4px 8px rgba(24,24,22,0.10), 0 24px 64px -16px rgba(24,24,22,0.35), inset 0 1px 0 rgba(255,255,255,0.7)',
         /* ambient light glows */
-        'ambient': '0 0 0 1px rgba(217,155,47,0.12), 0 8px 32px -8px rgba(217,155,47,0.25)',
-        'ambient-lg': '0 0 0 1px rgba(217,155,47,0.18), 0 16px 48px -12px rgba(217,155,47,0.35)',
-        'ambient-top': '0 -8px 32px -8px rgba(217,155,47,0.30)',
+        'ambient': '0 0 0 1px rgba(183,124,58,0.12), 0 8px 32px -8px rgba(183,124,58,0.25)',
+        'ambient-lg': '0 0 0 1px rgba(183,124,58,0.18), 0 16px 48px -12px rgba(183,124,58,0.35)',
+        'ambient-top': '0 -8px 32px -8px rgba(183,124,58,0.30)',
       },
       keyframes: {
         'fade-in': { from: { opacity: 0, transform: 'translateY(6px)' }, to: { opacity: 1, transform: 'translateY(0)' } },
