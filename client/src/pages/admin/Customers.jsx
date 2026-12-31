@@ -52,40 +52,40 @@ export default function Customers() {
       {tab === 'customers' && (
         <>
           {stats && (
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
               <Mini label="Total customers" value={stats.total_customers} />
               <Mini label="Repeat customers" value={stats.repeat_customers} sub="ordered more than once" />
               <Mini label="Active today" value={stats.active_today} />
               <Mini label="Lifetime value" value={inr(stats.lifetime_value)} sub={`${stats.total_points} loyalty pts`} />
             </div>
           )}
-          <Card className="p-3.5 mb-4"><SearchInput value={q} onChange={setQ} placeholder="Search name or phone…" className="w-full sm:w-72" /></Card>
+          <Card className="p-4 mb-4"><SearchInput value={q} onChange={setQ} placeholder="Search name or phone…" className="w-full sm:w-72" /></Card>
           {loading ? <Spinner full /> : !rows.length ? (
             <EmptyState icon={UserRound} title="No customers found" message="Customers are created automatically when guests leave a phone number with their order." />
           ) : (
             <Card className="overflow-hidden">
               <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead className="bg-cafe-50 dark:bg-cafe-900/60 text-xs uppercase text-cafe-500 text-left">
-                    <tr><th className="p-3">Customer</th><th>Orders</th><th>Spent</th><th>Points</th><th className="hidden md:table-cell">Last order</th><th className="text-right pr-3">Actions</th></tr>
+                <table className="w-full text-body">
+                  <thead className="bg-cafe-50 dark:bg-cafe-900/60 text-caption uppercase text-cafe-500 text-left">
+                    <tr><th className="p-4">Customer</th><th>Orders</th><th>Spent</th><th>Points</th><th className="hidden md:table-cell">Last order</th><th className="text-right pr-4">Actions</th></tr>
                   </thead>
                   <tbody>
                     {rows.map(c => (
                       <tr key={c.id} className="border-t border-cafe-100 dark:border-cafe-900 hover:bg-cafe-50/60 dark:hover:bg-cafe-900/40 cursor-pointer" onClick={() => setDetail(c)}>
-                        <td className="p-3">
-                          <p className="font-medium flex items-center gap-1.5">
+                        <td className="p-4">
+                          <p className="font-medium flex items-center gap-2">
                             {c.loyalty_points >= 200 && <Crown size={13} className="text-gold" />}
                             {c.name || <span className="text-cafe-400 italic">Anonymized</span>}
                           </p>
-                          <p className="text-xs text-cafe-500 flex items-center gap-1"><Phone size={10} />{c.phone || '—'}</p>
+                          <p className="text-caption text-cafe-500 flex items-center gap-2"><Phone size={10} />{c.phone || '—'}</p>
                         </td>
                         <td>{c.total_orders}</td>
                         <td className="font-medium">{inr(c.total_spent)}</td>
                         <td><Badge color="gold">{c.loyalty_points} pts</Badge></td>
-                        <td className="text-xs text-cafe-500 hidden md:table-cell">{c.last_order_at ? timeAgo(c.last_order_at) : '—'}</td>
-                        <td className="text-right pr-3" onClick={e => e.stopPropagation()}>
-                          <button onClick={() => setEditing(c)} className="p-1.5 rounded-lg hover:bg-cafe-100 dark:hover:bg-cafe-900 text-cafe-600"><Pencil size={14} /></button>
-                          <button onClick={() => remove(c)} className="p-1.5 rounded-lg hover:bg-red-50 text-cafe-500 hover:text-red-600"><Trash2 size={14} /></button>
+                        <td className="text-caption text-cafe-500 hidden md:table-cell">{c.last_order_at ? timeAgo(c.last_order_at) : '—'}</td>
+                        <td className="text-right pr-4" onClick={e => e.stopPropagation()}>
+                          <button onClick={() => setEditing(c)} className="p-2 rounded-lg hover:bg-cafe-100 dark:hover:bg-cafe-900 text-cafe-600"><Pencil size={14} /></button>
+                          <button onClick={() => remove(c)} className="p-2 rounded-lg hover:bg-red-50 text-cafe-500 hover:text-red-600"><Trash2 size={14} /></button>
                         </td>
                       </tr>
                     ))}
@@ -107,8 +107,8 @@ export default function Customers() {
 }
 
 const Mini = ({ label, value, sub }) => (
-  <Card className="p-3.5"><p className="text-[11px] uppercase font-bold text-cafe-500">{label}</p>
-    <p className="font-display text-xl font-bold">{value}</p>{sub && <p className="text-[10px] text-cafe-400">{sub}</p>}</Card>
+  <Card className="p-4"><p className="text-caption uppercase font-bold text-cafe-500">{label}</p>
+    <p className="font-display text-title font-bold">{value}</p>{sub && <p className="text-caption text-cafe-400">{sub}</p>}</Card>
 );
 
 function CustomerModal({ customer, onClose, onSaved }) {
@@ -126,7 +126,7 @@ function CustomerModal({ customer, onClose, onSaved }) {
   return (
     <Modal open onClose={onClose} title={isNew ? 'Add Customer' : 'Edit Customer'} size="sm"
       footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={busy} onClick={save}>Save</Button></>}>
-      <div className="space-y-3">
+      <div className="space-y-4">
         <Field label="Name"><Input value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} autoFocus /></Field>
         <Field label="Phone" hint="10-digit mobile — used to link QR orders"><Input value={form.phone} onChange={e => setForm(f => ({ ...f, phone: e.target.value }))} /></Field>
         <Field label="Email"><Input value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} /></Field>
@@ -152,47 +152,47 @@ function CustomerDrawer({ customer, onClose, onChanged }) {
     <Drawer open onClose={onClose} title={customer.name || 'Customer'} width="max-w-xl"
       footer={<Button variant="gold" icon={Gift} onClick={() => setPtsOpen(true)}>Adjust Loyalty Points</Button>}>
       {!data ? <Spinner /> : (
-        <div className="space-y-5">
-          <div className="grid grid-cols-3 gap-3">
+        <div className="space-y-6">
+          <div className="grid grid-cols-3 gap-4">
             <Mini label="Orders" value={data.customer.total_orders} />
             <Mini label="Spent" value={inr(data.customer.total_spent)} />
             <Mini label="Points" value={data.customer.loyalty_points} />
           </div>
-          <p className="text-sm text-cafe-500">{customer.phone} {customer.email && `· ${customer.email}`}</p>
+          <p className="text-body text-cafe-500">{customer.phone} {customer.email && `· ${customer.email}`}</p>
 
           <section>
-            <p className="text-xs font-bold uppercase tracking-wide text-cafe-500 mb-2">Order history</p>
-            <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+            <p className="text-caption font-bold uppercase tracking-wide text-cafe-500 mb-2">Order history</p>
+            <div className="space-y-2 max-h-72 overflow-y-auto pr-2">
               {data.orders.map(o => (
-                <div key={o.id} className="rounded-xl border border-cafe-100 dark:border-cafe-900 p-3">
-                  <div className="flex justify-between items-center text-sm">
-                    <span className="font-medium">{o.order_number} {o.bill_number && <span className="text-xs text-cafe-400">· {o.bill_number}</span>}</span>
+                <div key={o.id} className="rounded-xl border border-cafe-100 dark:border-cafe-900 p-4">
+                  <div className="flex justify-between items-center text-body">
+                    <span className="font-medium">{o.order_number} {o.bill_number && <span className="text-caption text-cafe-400">· {o.bill_number}</span>}</span>
                     <StatusBadge status={o.status} />
                   </div>
-                  <p className="text-xs text-cafe-500 mt-1">{o.items.map(i => `${i.dish_name} ×${i.qty}`).join(', ')}</p>
-                  <div className="flex justify-between text-xs mt-1"><span className="text-cafe-400">{fmtDate(o.created_at)}</span><b>{inr(o.total)}</b></div>
+                  <p className="text-caption text-cafe-500 mt-2">{o.items.map(i => `${i.dish_name} ×${i.qty}`).join(', ')}</p>
+                  <div className="flex justify-between text-caption mt-2"><span className="text-cafe-400">{fmtDate(o.created_at)}</span><b>{inr(o.total)}</b></div>
                 </div>
               ))}
-              {!data.orders.length && <p className="text-sm text-cafe-400">No orders yet.</p>}
+              {!data.orders.length && <p className="text-body text-cafe-400">No orders yet.</p>}
             </div>
           </section>
 
           <section>
-            <p className="text-xs font-bold uppercase tracking-wide text-cafe-500 mb-2">Reviews</p>
+            <p className="text-caption font-bold uppercase tracking-wide text-cafe-500 mb-2">Reviews</p>
             {data.feedback.map(f => (
-              <div key={f.id} className="p-3 rounded-xl bg-cafe-50 dark:bg-cafe-900/50 mb-2">
-                <p className="text-gold text-sm">{'★'.repeat(f.rating)}{'☆'.repeat(5 - f.rating)}</p>
-                <p className="text-sm mt-0.5">{f.comment || <span className="text-cafe-400 italic">No comment</span>}</p>
+              <div key={f.id} className="p-4 rounded-xl bg-cafe-50 dark:bg-cafe-900/50 mb-2">
+                <p className="text-gold text-body">{'★'.repeat(f.rating)}{'☆'.repeat(5 - f.rating)}</p>
+                <p className="text-body mt-2">{f.comment || <span className="text-cafe-400 italic">No comment</span>}</p>
               </div>
             ))}
-            {!data.feedback.length && <p className="text-sm text-cafe-400">No reviews yet.</p>}
+            {!data.feedback.length && <p className="text-body text-cafe-400">No reviews yet.</p>}
           </section>
         </div>
       )}
 
       <Modal open={ptsOpen} onClose={() => setPtsOpen(false)} title="Adjust Loyalty Points" size="sm"
         footer={<><Button variant="ghost" onClick={() => setPtsOpen(false)}>Cancel</Button><Button onClick={adjustPts}>Apply</Button></>}>
-        <p className="text-sm text-cafe-500 mb-3">Current balance: <b>{data?.customer?.loyalty_points} pts</b>. Positive awards points, negative deducts.</p>
+        <p className="text-body text-cafe-500 mb-4">Current balance: <b>{data?.customer?.loyalty_points} pts</b>. Positive awards points, negative deducts.</p>
         <Field label="Points delta" required><Input type="number" value={pts} onChange={e => setPts(e.target.value)} placeholder="e.g. 50 or -20" /></Field>
       </Modal>
     </Drawer>
@@ -208,13 +208,13 @@ function FeedbackPanel() {
   const dist = [5, 4, 3, 2, 1].map(r => ({ r, n: data.reviews.filter(f => f.rating === r).length }));
   return (
     <div className="grid lg:grid-cols-3 gap-4">
-      <Card className="p-5 text-center">
-        <p className="font-display text-5xl font-bold text-gold">{data.average.avg_rating || '—'}</p>
-        <p className="text-gold mt-1">{'★'.repeat(5)}</p>
-        <p className="text-xs text-cafe-500 mt-1">{data.average.count} reviews</p>
-        <div className="mt-4 space-y-1.5">
+      <Card className="p-6 text-center">
+        <p className="font-display text-display font-bold text-gold">{data.average.avg_rating || '—'}</p>
+        <p className="text-gold mt-2">{'★'.repeat(5)}</p>
+        <p className="text-caption text-cafe-500 mt-2">{data.average.count} reviews</p>
+        <div className="mt-4 space-y-2">
           {dist.map(d => (
-            <div key={d.r} className="flex items-center gap-2 text-xs">
+            <div key={d.r} className="flex items-center gap-2 text-caption">
               <span className="w-3 text-cafe-500">{d.r}★</span>
               <div className="flex-1 h-2 rounded-full bg-cafe-100 dark:bg-cafe-900 overflow-hidden">
                 <div className="h-full bg-gold rounded-full" style={{ width: `${data.reviews.length ? (d.n / data.reviews.length) * 100 : 0}%` }} />
@@ -224,17 +224,17 @@ function FeedbackPanel() {
           ))}
         </div>
       </Card>
-      <div className="lg:col-span-2 space-y-3">
+      <div className="lg:col-span-2 space-y-4">
         {data.reviews.map(f => (
           <Card key={f.id} className="p-4">
             <div className="flex justify-between items-start">
               <div>
-                <p className="font-medium text-sm">{f.customer_name || 'Guest'} {f.table_number && <span className="text-cafe-400">· {f.table_number}</span>}</p>
-                <p className="text-gold text-sm">{'★'.repeat(f.rating)}{'☆'.repeat(5 - f.rating)}</p>
+                <p className="font-medium text-body">{f.customer_name || 'Guest'} {f.table_number && <span className="text-cafe-400">· {f.table_number}</span>}</p>
+                <p className="text-gold text-body">{'★'.repeat(f.rating)}{'☆'.repeat(5 - f.rating)}</p>
               </div>
-              <span className="text-xs text-cafe-400">{timeAgo(f.created_at)}</span>
+              <span className="text-caption text-cafe-400">{timeAgo(f.created_at)}</span>
             </div>
-            {f.comment && <p className="text-sm mt-1.5 text-cafe-700 dark:text-cafe-200">{f.comment}</p>}
+            {f.comment && <p className="text-body mt-2 text-cafe-700 dark:text-cafe-200">{f.comment}</p>}
           </Card>
         ))}
         {!data.reviews.length && <EmptyState icon={Star} title="No reviews yet" />}
@@ -263,25 +263,25 @@ function CouponsPanel() {
   if (!rows) return <Spinner full />;
   return (
     <div>
-      <div className="flex justify-end mb-3"><Button icon={Plus} onClick={() => setOpen(true)}>New Coupon</Button></div>
+      <div className="flex justify-end mb-4"><Button icon={Plus} onClick={() => setOpen(true)}>New Coupon</Button></div>
       {!rows.length ? <EmptyState icon={Ticket} title="No coupons" message="Create discount codes customers can apply at billing." /> : (
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {rows.map(c => (
             <Card key={c.id} className={cx('p-4 relative overflow-hidden', (!c.is_active || c.expired || c.exhausted) && 'opacity-60')}>
               <div className="absolute top-0 right-0 w-16 h-16 bg-gold/10 rounded-full -mr-6 -mt-6" />
               <div className="flex justify-between items-start">
-                <p className="font-display text-xl font-bold tracking-wider text-cafe-900 dark:text-gold">{c.code}</p>
+                <p className="font-display text-title font-bold tracking-wider text-cafe-900 dark:text-gold">{c.code}</p>
                 <Toggle checked={!!c.is_active} onChange={() => toggle(c)} />
               </div>
-              <p className="text-2xl font-bold mt-2">{c.type === 'percent' ? `${c.value}% OFF` : `₹${c.value} OFF`}</p>
-              <p className="text-xs text-cafe-500 mt-1">Min order {inr(c.min_order)} · {c.used_count}/{c.max_uses} used</p>
-              <p className="text-[11px] text-cafe-400">{c.expires_at ? `Expires ${fmtDate(c.expires_at)}` : 'No expiry'}</p>
-              <div className="flex gap-1 mt-2 pt-2 border-t border-cafe-100 dark:border-cafe-900">
+              <p className="text-display font-bold mt-2">{c.type === 'percent' ? `${c.value}% OFF` : `₹${c.value} OFF`}</p>
+              <p className="text-caption text-cafe-500 mt-2">Min order {inr(c.min_order)} · {c.used_count}/{c.max_uses} used</p>
+              <p className="text-caption text-cafe-400">{c.expires_at ? `Expires ${fmtDate(c.expires_at)}` : 'No expiry'}</p>
+              <div className="flex gap-2 mt-2 pt-2 border-t border-cafe-100 dark:border-cafe-900">
                 {c.expired && <Badge color="red">expired</Badge>}
                 {c.exhausted && <Badge color="amber">exhausted</Badge>}
                 <div className="ml-auto">
-                  <button onClick={() => { setEditing(c); setOpen(true); }} className="p-1.5 rounded-lg hover:bg-cafe-100 dark:hover:bg-cafe-900 text-cafe-600"><Pencil size={14} /></button>
-                  <button onClick={() => remove(c)} className="p-1.5 rounded-lg hover:bg-red-50 text-cafe-500 hover:text-red-600"><Trash2 size={14} /></button>
+                  <button onClick={() => { setEditing(c); setOpen(true); }} className="p-2 rounded-lg hover:bg-cafe-100 dark:hover:bg-cafe-900 text-cafe-600"><Pencil size={14} /></button>
+                  <button onClick={() => remove(c)} className="p-2 rounded-lg hover:bg-red-50 text-cafe-500 hover:text-red-600"><Trash2 size={14} /></button>
                 </div>
               </div>
             </Card>
@@ -316,9 +316,9 @@ function CouponModal({ coupon, onClose, onSaved }) {
   return (
     <Modal open onClose={onClose} title={isNew ? 'New Coupon' : `Edit ${coupon.code}`} size="sm"
       footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={busy} onClick={save}>Save</Button></>}>
-      <div className="space-y-3">
+      <div className="space-y-4">
         <Field label="Code" required><Input value={form.code} onChange={e => setForm(f => ({ ...f, code: e.target.value.toUpperCase() }))} placeholder="WEEKEND20" autoFocus /></Field>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 gap-4">
           <Field label="Type">
             <Select value={form.type} onChange={e => setForm(f => ({ ...f, type: e.target.value }))}>
               <option value="percent">% off</option><option value="flat">₹ flat off</option>

@@ -1,6 +1,15 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { X, Search, Inbox, Loader2 } from 'lucide-react';
 
+/**
+ * Shared UI kit — built on the Café QR design system:
+ *  1 · Visual hierarchy  → display / title / body / caption (+ secondary/tertiary color steps)
+ *  2 · 8-point grid      → layout spacing only in 8 / 16 / 24 / 32 / 48 / 64
+ *  3 · 4 font sizes      → text-caption (12) · text-body (14) · text-title (20) · text-display (32)
+ *  4 · Layered glass     → glass-1 cards · glass-2 headers · glass-3 modals
+ *  5 · Ambient light     → warm gold glow on hover (card-ambient)
+ */
+
 export const cx = (...a) => a.filter(Boolean).join(' ');
 
 /* --------------------------------- Button ---------------------------------- */
@@ -21,7 +30,8 @@ export function Button({ children, variant = 'primary', size = 'md', loading, pr
     success: 'bg-emerald-600 text-white hover:bg-emerald-700',
     dark: 'bg-cafe-950 text-white hover:bg-black dark:bg-white dark:text-cafe-950',
   };
-  const sizes = { sm: 'px-2.5 py-1.5 text-xs', md: 'px-4 py-2.5 text-sm', lg: 'px-5 py-3 text-base', icon: 'p-2' };
+  /* 8pt padding · 4 font sizes */
+  const sizes = { sm: 'px-4 py-2 text-caption', md: 'px-6 py-2 text-body', lg: 'px-6 py-4 text-body', icon: 'p-2' };
 
   const ref = useRef(null);
   const [mag, setMag] = useState({ x: 0, y: 0, on: false });
@@ -38,7 +48,7 @@ export function Button({ children, variant = 'primary', size = 'md', loading, pr
       onMouseMove={(e) => { onMouseMove?.(e); onMove(e); }}
       onMouseLeave={(e) => { onMouseLeave?.(e); setMag({ x: 0, y: 0, on: false }); }}
       style={magnetic ? { ...style, transform: `translate(${mag.x}px, ${mag.y}px)`, transition: mag.on ? 'transform .12s ease-out' : 'transform .45s cubic-bezier(.34,1.56,.64,1)' } : style}
-      className={cx('relative overflow-hidden inline-flex items-center justify-center gap-1.5 rounded-xl font-medium transition-all active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none', variants[variant], sizes[size], className)}>
+      className={cx('relative overflow-hidden inline-flex items-center justify-center gap-2 rounded-xl font-medium transition-all active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none', variants[variant], sizes[size], className)}>
       {loading && (
         <>
           <span aria-hidden className="absolute inset-y-0 left-0 bg-white/25 transition-[width] duration-300"
@@ -46,7 +56,7 @@ export function Button({ children, variant = 'primary', size = 'md', loading, pr
           {progress == null && <span aria-hidden className="absolute inset-0 animate-progress-slide bg-white/20" />}
         </>
       )}
-      <span className="relative z-10 inline-flex items-center gap-1.5">
+      <span className="relative z-10 inline-flex items-center gap-2">
         {loading ? <Loader2 size={16} className="animate-spin" /> : Icon ? <Icon size={16} /> : null}
         {children}
       </span>
@@ -57,7 +67,8 @@ export function Button({ children, variant = 'primary', size = 'md', loading, pr
 }
 
 /* --------------------------------- Inputs ---------------------------------- */
-const inputBase = 'w-full rounded-xl border border-cafe-200 dark:border-cafe-800 bg-white dark:bg-cafe-900 px-3.5 py-2.5 text-sm text-cafe-950 dark:text-cafe-100 placeholder:text-cafe-400 focus:outline-none focus:ring-2 focus:ring-gold/60 focus:border-transparent transition';
+/* 8pt padding (16/8) · body size */
+const inputBase = 'w-full rounded-xl border border-cafe-200 dark:border-cafe-800 bg-white/80 dark:bg-cafe-900/80 backdrop-blur px-4 py-2 text-body text-cafe-950 dark:text-cafe-100 placeholder:text-cafe-400 focus:outline-none focus:ring-2 focus:ring-gold/60 focus:border-transparent transition';
 /** Drop the default w-full when the caller supplies its own width class (Tailwind conflicts). */
 const withWidth = (base, className = '') => (/(^|\s)!?w-/.test(className) ? base.replace('w-full ', '') : base);
 export const Input = ({ className, ...p }) => <input {...p} className={cx(withWidth(inputBase, className), className)} />;
@@ -70,12 +81,12 @@ export const Select = ({ className, children, ...p }) => (
 export function Field({ label, hint, error, children, required }) {
   return (
     <label className="block">
-      <span className="text-xs font-semibold text-cafe-800 dark:text-cafe-300 uppercase tracking-wide">
+      <span className="h-label">
         {label}{required && <span className="text-red-500 ml-0.5">*</span>}
       </span>
-      <div className="mt-1.5">{children}</div>
-      {hint && !error && <p className="text-xs text-cafe-500 dark:text-cafe-400 mt-1">{hint}</p>}
-      {error && <p className="text-xs text-red-600 mt-1">{error}</p>}
+      <div className="mt-2">{children}</div>
+      {hint && !error && <p className="text-caption text-secondary mt-2">{hint}</p>}
+      {error && <p className="text-caption text-red-600 mt-2">{error}</p>}
     </label>
   );
 }
@@ -95,7 +106,7 @@ export function SearchInput({ value, onChange, placeholder = 'Search…', classN
       <div className={cx('relative inline-flex items-center', className)}>
         <div
           className={cx(
-            'flex items-center overflow-hidden rounded-xl border bg-white dark:bg-cafe-900 transition-all duration-300 ease-[cubic-bezier(.34,1.4,.64,1)]',
+            'flex items-center overflow-hidden rounded-xl border bg-white/80 dark:bg-cafe-900/80 backdrop-blur transition-all duration-300 ease-[cubic-bezier(.34,1.4,.64,1)]',
             open ? 'w-full sm:w-72 border-gold/70 shadow-[0_0_0_3px_rgba(217,155,47,.15)]' : 'w-10 h-10 justify-center border-cafe-200 dark:border-cafe-800 cursor-pointer hover:border-gold'
           )}
           style={{ height: open ? undefined : 40 }}
@@ -105,14 +116,14 @@ export function SearchInput({ value, onChange, placeholder = 'Search…', classN
           tabIndex={open ? undefined : 0}
           onKeyDown={(e) => { if (!open && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setOpen(true); } }}
         >
-          <Search size={16} className={cx('shrink-0 text-cafe-400', open && 'ml-3')} />
+          <Search size={16} className={cx('shrink-0 text-cafe-400', open && 'ml-4')} />
           {open && (
             <>
               <input ref={inputRef} value={value} onChange={e => onChange(e.target.value)}
                 onBlur={() => { if (!value) setOpen(false); }}
                 onKeyDown={(e) => { if (e.key === 'Escape') { onChange(''); setOpen(false); inputRef.current?.blur(); } }}
                 placeholder={placeholder}
-                className="flex-1 min-w-0 px-2.5 py-2.5 text-sm bg-transparent outline-none placeholder:text-cafe-400 animate-fade-in" />
+                className="flex-1 min-w-0 px-2 py-2 text-body bg-transparent outline-none placeholder:text-cafe-400 animate-fade-in" />
               <button type="button" onClick={() => value ? onChange('') : setOpen(false)}
                 className="p-2 text-cafe-400 hover:text-cafe-700 shrink-0" aria-label="Clear or close search">
                 <X size={15} />
@@ -126,10 +137,10 @@ export function SearchInput({ value, onChange, placeholder = 'Search…', classN
 
   return (
     <div className={cx('relative', className)}>
-      <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-cafe-400" />
+      <Search size={15} className="absolute left-4 top-1/2 -translate-y-1/2 text-cafe-400" />
       <input value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder}
-        className={cx(inputBase, 'pl-9')} />
-      {value && <button onClick={() => onChange('')} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-cafe-400 hover:text-cafe-700"><X size={14} /></button>}
+        className={cx(inputBase, 'pl-10')} />
+      {value && <button onClick={() => onChange('')} className="absolute right-4 top-1/2 -translate-y-1/2 text-cafe-400 hover:text-cafe-700"><X size={14} /></button>}
     </div>
   );
 }
@@ -149,18 +160,19 @@ export function Toggle({ checked, onChange, label, disabled }) {
   };
   return (
     <button type="button" disabled={disabled} onClick={toggle} aria-pressed={checked}
-      className="flex items-center gap-2.5 group">
+      className="flex items-center gap-2 group">
       <span className={cx('relative inline-flex h-6 w-11 flex-shrink-0 rounded-full transition-colors duration-300', checked ? 'bg-emerald-500' : 'bg-cafe-300 dark:bg-cafe-700', disabled && 'opacity-50')}>
         <span className={cx('inline-block h-5 w-5 transform transition-transform duration-300 ease-[cubic-bezier(.34,1.56,.64,1)] mt-0.5', checked ? 'translate-x-[22px]' : 'translate-x-[2px]')}>
           <span className={cx('block h-full w-full rounded-full bg-white shadow', squash && 'animate-toggle-squash')} />
         </span>
       </span>
-      {label && <span className="text-sm text-cafe-800 dark:text-cafe-200">{label}</span>}
+      {label && <span className="text-body text-cafe-800 dark:text-cafe-200">{label}</span>}
     </button>
   );
 }
 
 /* ---------------------------------- Badge ---------------------------------- */
+/* caption size · 4px vertical padding is the documented micro-exception to the 8pt grid */
 export function Badge({ children, color = 'cafe', className, ...p }) {
   const colors = {
     cafe: 'bg-cafe-100 text-cafe-800 dark:bg-cafe-900 dark:text-cafe-200',
@@ -172,7 +184,7 @@ export function Badge({ children, color = 'cafe', className, ...p }) {
     gray: 'bg-cafe-200/70 text-cafe-700 dark:bg-cafe-800 dark:text-cafe-300',
     gold: 'bg-gold-soft text-cafe-900 dark:bg-gold/25 dark:text-gold',
   };
-  return <span {...p} className={cx('inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wide', colors[color], className)}>{children}</span>;
+  return <span {...p} className={cx('inline-flex items-center gap-1 px-2 py-1 rounded-full text-caption font-bold uppercase tracking-wide', colors[color], className)}>{children}</span>;
 }
 
 export const ORDER_STATUS = {
@@ -208,11 +220,13 @@ export function VegMark({ type, size = 14 }) {
 }
 
 /* ---------------------------------- Card ----------------------------------- */
+/* 4 · Layered glass (glass-1) + 5 · ambient glow on hover */
 export function Card({ children, className, hover, ...p }) {
-  return <div {...p} className={cx('bg-white dark:bg-cafe-950 border border-cafe-100 dark:border-cafe-900 rounded-2xl shadow-card', hover && 'hover:shadow-pop hover:-translate-y-0.5 transition-all cursor-pointer', className)}>{children}</div>;
+  return <div {...p} className={cx('glass-1 rounded-2xl', hover && 'card-ambient hover:-translate-y-0.5 cursor-pointer', className)}>{children}</div>;
 }
 
 /* --------------------------------- Modal ----------------------------------- */
+/* 4 · Layered glass (glass-3) — floating layer above a dimmed backdrop */
 export function Modal({ open, onClose, title, children, size = 'md', footer, wide }) {
   useEffect(() => {
     if (!open) return;
@@ -224,14 +238,14 @@ export function Modal({ open, onClose, title, children, size = 'md', footer, wid
   if (!open) return null;
   const sizes = { sm: 'max-w-sm', md: 'max-w-lg', lg: 'max-w-2xl', xl: 'max-w-4xl', '2xl': 'max-w-6xl' };
   return (
-    <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-black/55 p-0 sm:p-4 animate-fade-in" onMouseDown={e => e.target === e.currentTarget && onClose?.()}>
-      <div className={cx('bg-white dark:bg-cafe-950 w-full sm:rounded-2xl rounded-t-3xl shadow-pop max-h-[94vh] flex flex-col animate-slide-up', sizes[size], wide && 'max-w-5xl')}>
-        <div className="flex items-center justify-between px-5 py-4 border-b border-cafe-100 dark:border-cafe-900 shrink-0">
-          <h3 className="font-display text-lg font-bold text-cafe-950 dark:text-cafe-100">{title}</h3>
-          <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-cafe-100 dark:hover:bg-cafe-900 text-cafe-500 transition"><X size={18} /></button>
+    <div className="fixed inset-0 z-[80] flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-sm p-0 sm:p-4 animate-fade-in" onMouseDown={e => e.target === e.currentTarget && onClose?.()}>
+      <div className={cx('glass-3 w-full sm:rounded-2xl rounded-t-3xl max-h-[94vh] flex flex-col animate-slide-up', sizes[size], wide && 'max-w-5xl')}>
+        <div className="flex items-center justify-between px-6 py-4 border-b border-cafe-900/10 dark:border-white/10 shrink-0">
+          <h3 className="h-title">{title}</h3>
+          <button onClick={onClose} className="p-2 rounded-lg hover:bg-cafe-100 dark:hover:bg-white/10 text-cafe-500 transition"><X size={18} /></button>
         </div>
-        <div className="overflow-y-auto px-5 py-4 flex-1">{children}</div>
-        {footer && <div className="px-5 py-3.5 border-t border-cafe-100 dark:border-cafe-900 flex justify-end gap-2 shrink-0">{footer}</div>}
+        <div className="overflow-y-auto px-6 py-4 flex-1">{children}</div>
+        {footer && <div className="px-6 py-4 border-t border-cafe-900/10 dark:border-white/10 flex justify-end gap-2 shrink-0">{footer}</div>}
       </div>
     </div>
   );
@@ -241,14 +255,14 @@ export function Modal({ open, onClose, title, children, size = 'md', footer, wid
 export function Drawer({ open, onClose, title, children, footer, width = 'max-w-lg' }) {
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-[80] bg-black/55 animate-fade-in" onMouseDown={e => e.target === e.currentTarget && onClose?.()}>
-      <div className={cx('absolute right-0 top-0 h-full w-full bg-white dark:bg-cafe-950 shadow-pop flex flex-col animate-slide-in-right', width)}>
-        <div className="flex items-center justify-between px-5 py-4 border-b border-cafe-100 dark:border-cafe-900 shrink-0">
-          <h3 className="font-display text-lg font-bold text-cafe-950 dark:text-cafe-100">{title}</h3>
-          <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-cafe-100 dark:hover:bg-cafe-900 text-cafe-500"><X size={18} /></button>
+    <div className="fixed inset-0 z-[80] bg-black/55 backdrop-blur-sm animate-fade-in" onMouseDown={e => e.target === e.currentTarget && onClose?.()}>
+      <div className={cx('glass-3 absolute right-0 top-0 h-full w-full shadow-pop flex flex-col animate-slide-in-right', width)}>
+        <div className="flex items-center justify-between px-6 py-4 border-b border-cafe-900/10 dark:border-white/10 shrink-0">
+          <h3 className="h-title">{title}</h3>
+          <button onClick={onClose} className="p-2 rounded-lg hover:bg-cafe-100 dark:hover:bg-white/10 text-cafe-500"><X size={18} /></button>
         </div>
-        <div className="overflow-y-auto flex-1 px-5 py-4">{children}</div>
-        {footer && <div className="px-5 py-3.5 border-t border-cafe-100 dark:border-cafe-900 flex justify-end gap-2 shrink-0">{footer}</div>}
+        <div className="overflow-y-auto flex-1 px-6 py-4">{children}</div>
+        {footer && <div className="px-6 py-4 border-t border-cafe-900/10 dark:border-white/10 flex justify-end gap-2 shrink-0">{footer}</div>}
       </div>
     </div>
   );
@@ -257,16 +271,16 @@ export function Drawer({ open, onClose, title, children, footer, width = 'max-w-
 /* ------------------------------ Empty / Loading ----------------------------- */
 export function EmptyState({ icon: Icon = Inbox, title, message, action }) {
   return (
-    <div className="flex flex-col items-center justify-center py-14 text-center animate-fade-in">
-      <div className="p-4 rounded-2xl bg-cafe-100 dark:bg-cafe-900 text-cafe-400 mb-3"><Icon size={32} /></div>
-      <p className="font-display font-bold text-cafe-900 dark:text-cafe-100">{title}</p>
-      {message && <p className="text-sm text-cafe-500 dark:text-cafe-400 mt-1 max-w-xs">{message}</p>}
+    <div className="flex flex-col items-center justify-center py-16 text-center animate-fade-in">
+      <div className="p-4 rounded-2xl glass-1 text-cafe-400 mb-4"><Icon size={32} /></div>
+      <p className="h-title">{title}</p>
+      {message && <p className="text-body text-secondary mt-2 max-w-xs">{message}</p>}
       {action && <div className="mt-4">{action}</div>}
     </div>
   );
 }
 export function Spinner({ full, label }) {
-  const c = <div className="flex items-center gap-2 text-cafe-500 text-sm"><Loader2 size={18} className="animate-spin" />{label || 'Loading…'}</div>;
+  const c = <div className="flex items-center gap-2 text-cafe-500 text-body"><Loader2 size={18} className="animate-spin" />{label || 'Loading…'}</div>;
   return full ? <div className="flex items-center justify-center py-24">{c}</div> : c;
 }
 export function Skeleton({ className }) {
@@ -297,18 +311,18 @@ export function Tabs({ tabs, active, onChange, className }) {
   }, [measure, tabs]);
 
   return (
-    <div ref={containerRef} className={cx('relative flex gap-1 overflow-x-auto btn-scroll p-1 rounded-2xl bg-cafe-100/70 dark:bg-cafe-900/60', className)}>
+    <div ref={containerRef} className={cx('relative flex gap-2 overflow-x-auto btn-scroll p-2 rounded-2xl glass-1', className)}>
       <span aria-hidden
-        className={cx('absolute top-1 bottom-1 rounded-xl bg-cafe-950 dark:bg-gold shadow transition-all duration-300 ease-[cubic-bezier(.34,1.4,.64,1)]', !pill.visible && 'opacity-0')}
+        className={cx('absolute top-2 bottom-2 rounded-xl bg-cafe-950 dark:bg-gold shadow transition-all duration-300 ease-[cubic-bezier(.34,1.4,.64,1)]', !pill.visible && 'opacity-0')}
         style={{ left: pill.left, width: pill.width }} />
       {tabs.map(t => {
         const isActive = active === t.id;
         return (
           <button type="button" key={t.id} ref={(el) => { if (el) refs.current[t.id] = el; }} onClick={() => onChange(t.id)}
-            className={cx('relative z-10 px-4 py-2 text-sm font-semibold whitespace-nowrap transition-colors duration-200 flex items-center gap-1.5 shrink-0 rounded-xl',
+            className={cx('relative z-10 px-4 py-2 text-body font-semibold whitespace-nowrap transition-colors duration-200 flex items-center gap-2 shrink-0 rounded-xl',
               isActive ? 'text-white dark:text-cafe-950' : 'text-cafe-600 dark:text-cafe-300 hover:text-cafe-900 dark:hover:text-white')}>
             {t.icon && <t.icon size={15} />}{t.label}
-            {t.count != null && <span className={cx('text-[10px] px-1.5 py-0.5 rounded-full font-bold', isActive ? 'bg-white/20 dark:bg-cafe-950/15' : 'bg-cafe-200/70 dark:bg-cafe-800')}>{t.count}</span>}
+            {t.count != null && <span className={cx('text-caption px-2 py-1 rounded-full font-bold', isActive ? 'bg-white/20 dark:bg-cafe-950/15' : 'bg-cafe-200/70 dark:bg-cafe-800')}>{t.count}</span>}
           </button>
         );
       })}
@@ -317,12 +331,16 @@ export function Tabs({ tabs, active, onChange, className }) {
 }
 
 /* --------------------------- Misc small helpers ---------------------------- */
+/**
+ * 1 · Visual hierarchy — PageHeader is the clearest example:
+ *     Display title (32) → Body subtitle (14, secondary) → actions, with 24px breathing room.
+ */
 export function PageHeader({ title, subtitle, actions }) {
   return (
-    <div className="flex flex-wrap items-start justify-between gap-3 mb-5">
+    <div className="flex flex-wrap items-start justify-between gap-4 mb-6">
       <div>
-        <h1 className="font-display text-2xl font-bold text-cafe-950 dark:text-cafe-50">{title}</h1>
-        {subtitle && <p className="text-sm text-cafe-500 dark:text-cafe-400 mt-0.5">{subtitle}</p>}
+        <h1 className="h-display">{title}</h1>
+        {subtitle && <p className="text-body text-secondary mt-2">{subtitle}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
@@ -374,12 +392,12 @@ export function Stat({ label, value, sub, icon: Icon, tone = 'cafe', tilt = true
   const t = useVelocityTilt(5);
   return (
     <div ref={tilt ? t.ref : undefined} onMouseMove={tilt ? t.onMove : undefined} onMouseLeave={tilt ? t.onLeave : undefined} className="will-change-transform">
-      <Card className="p-4 flex items-start gap-3 animate-fade-in h-full">
-        {Icon && <div className={cx('p-2.5 rounded-xl', tones[tone])}><Icon size={18} /></div>}
+      <Card className="p-4 flex items-start gap-4 animate-fade-in h-full">
+        {Icon && <div className={cx('p-2 rounded-xl', tones[tone])}><Icon size={18} /></div>}
         <div className="min-w-0">
-          <p className="text-xs font-semibold uppercase tracking-wide text-cafe-500 dark:text-cafe-400">{label}</p>
-          <p className="text-xl font-bold text-cafe-950 dark:text-cafe-50 truncate">{value}</p>
-          {sub && <p className="text-xs text-cafe-500 dark:text-cafe-400 truncate">{sub}</p>}
+          <p className="h-label">{label}</p>
+          <p className="text-title font-bold text-cafe-950 dark:text-cafe-50 truncate">{value}</p>
+          {sub && <p className="text-caption text-tertiary truncate">{sub}</p>}
         </div>
       </Card>
     </div>

@@ -102,8 +102,8 @@ export default function Dishes() {
         </>} />
 
       {/* Filters */}
-      <Card className="p-3.5 mb-4">
-        <div className="flex flex-wrap gap-2.5 items-center">
+      <Card className="p-4 mb-4">
+        <div className="flex flex-wrap gap-2 items-center">
           <SearchInput expandable value={q} onChange={setQ} placeholder="Search dishes by name or description…" className="w-full sm:w-auto" />
           <Select value={filters.category} onChange={e => setFilters(f => ({ ...f, category: e.target.value }))} className="w-auto min-w-[140px]">
             <option value="">All categories</option>
@@ -116,7 +116,7 @@ export default function Dishes() {
             <option value="">Any availability</option>
             {Object.entries(AVAILABILITY).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
           </Select>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-2">
             <Input type="number" placeholder="Min ₹" value={filters.min_price} onChange={e => setFilters(f => ({ ...f, min_price: e.target.value }))} className="w-24 !py-2" />
             <span className="text-cafe-400">–</span>
             <Input type="number" placeholder="Max ₹" value={filters.max_price} onChange={e => setFilters(f => ({ ...f, max_price: e.target.value }))} className="w-24 !py-2" />
@@ -130,8 +130,8 @@ export default function Dishes() {
 
         {/* Bulk bar */}
         {selected.size > 0 && (
-          <div className="mt-3 pt-3 border-t border-cafe-100 dark:border-cafe-900 flex flex-wrap items-center gap-2 animate-fade-in">
-            <Badge color="gold" className="!text-xs">{selected.size} selected</Badge>
+          <div className="mt-4 pt-4 border-t border-cafe-100 dark:border-cafe-900 flex flex-wrap items-center gap-2 animate-fade-in">
+            <Badge color="gold" className="!text-caption">{selected.size} selected</Badge>
             <Select value="" onChange={e => { if (e.target.value) bulkAction('availability', e.target.value); e.target.value = ''; }} className="w-auto !py-2">
               <option value="">Set availability…</option>
               {Object.entries(AVAILABILITY).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
@@ -152,52 +152,52 @@ export default function Dishes() {
       ) : view === 'table' ? (
         <Card className="overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className="w-full text-body">
               <thead>
-                <tr className="bg-cafe-50 dark:bg-cafe-900/60 text-left text-xs uppercase tracking-wide text-cafe-500">
-                  <th className="p-3 w-10">
+                <tr className="bg-cafe-50 dark:bg-cafe-900/60 text-left text-caption uppercase tracking-wide text-cafe-500">
+                  <th className="p-4 w-10">
                     <input type="checkbox" checked={allSelected} onChange={() => setSelected(allSelected ? new Set() : new Set(dishes.map(d => d.id)))} className="rounded accent-cafe-800" />
                   </th>
-                  <th className="py-3 pr-3">Dish</th>
-                  <th className="py-3 pr-3 hidden md:table-cell">Category</th>
-                  <th className="py-3 pr-3">Price</th>
-                  <th className="py-3 pr-3 hidden lg:table-cell">Prep</th>
-                  <th className="py-3 pr-3">Availability</th>
-                  <th className="py-3 pr-3 w-24 text-right">Actions</th>
+                  <th className="py-4 pr-4">Dish</th>
+                  <th className="py-4 pr-4 hidden md:table-cell">Category</th>
+                  <th className="py-4 pr-4">Price</th>
+                  <th className="py-4 pr-4 hidden lg:table-cell">Prep</th>
+                  <th className="py-4 pr-4">Availability</th>
+                  <th className="py-4 pr-4 w-24 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {dishes.map(d => {
                   return (
                     <tr key={d.id} className={cx('border-t border-cafe-100 dark:border-cafe-900 hover:bg-cafe-50/70 dark:hover:bg-cafe-900/40 transition', selected.has(d.id) && 'bg-gold-soft/40')}>
-                      <td className="p-3"><input type="checkbox" checked={selected.has(d.id)} onChange={() => toggleSelect(d.id)} className="rounded accent-cafe-800" /></td>
-                      <td className="py-2.5 pr-3">
-                        <div className="flex items-center gap-3 min-w-[200px]">
+                      <td className="p-4"><input type="checkbox" checked={selected.has(d.id)} onChange={() => toggleSelect(d.id)} className="rounded accent-cafe-800" /></td>
+                      <td className="py-2 pr-4">
+                        <div className="flex items-center gap-4 min-w-[200px]">
                           <div className="h-11 w-11 rounded-xl bg-cafe-100 dark:bg-cafe-900 overflow-hidden shrink-0 flex items-center justify-center">
                             {d.dish_image ? <img src={d.dish_image} alt="" className="h-full w-full object-cover" loading="lazy" /> : <ImageIcon size={16} className="text-cafe-400" />}
                           </div>
                           <div className="min-w-0">
-                            <p className="font-medium flex items-center gap-1.5 truncate">
+                            <p className="font-medium flex items-center gap-2 truncate">
                               <VegMark type={d.food_type} size={11} />
                               <span className="truncate">{d.dish_name}</span>
                               {d.is_bestseller ? <Star size={12} className="text-gold fill-gold shrink-0" /> : null}
                               {d.deleted_at && <Badge color="red">deleted</Badge>}
                             </p>
-                            <p className="text-xs text-cafe-500 truncate max-w-[260px]">{d.description || '—'}</p>
+                            <p className="text-caption text-cafe-500 truncate max-w-[260px]">{d.description || '—'}</p>
                           </div>
                         </div>
                       </td>
-                      <td className="py-2.5 pr-3 hidden md:table-cell text-xs text-cafe-600 dark:text-cafe-300">{catName(d.category_id)}</td>
-                      <td className="py-2.5 pr-3 whitespace-nowrap">
+                      <td className="py-2 pr-4 hidden md:table-cell text-caption text-cafe-600 dark:text-cafe-300">{catName(d.category_id)}</td>
+                      <td className="py-2 pr-4 whitespace-nowrap">
                         {d.discount_price != null ? (
                           <><span className="font-bold text-emerald-700 dark:text-emerald-400">{inr(d.discount_price)}</span>
-                            <span className="text-xs text-cafe-400 line-through ml-1">{inr(d.price)}</span></>
+                            <span className="text-caption text-cafe-400 line-through ml-2">{inr(d.price)}</span></>
                         ) : <span className="font-bold">{inr(d.price)}</span>}
                       </td>
-                      <td className="py-2.5 pr-3 hidden lg:table-cell text-xs text-cafe-500 whitespace-nowrap"><Clock size={11} className="inline mr-1" />{d.preparation_time}m</td>
-                      <td className="py-2.5 pr-3">
+                      <td className="py-2 pr-4 hidden lg:table-cell text-caption text-cafe-500 whitespace-nowrap"><Clock size={11} className="inline mr-2" />{d.preparation_time}m</td>
+                      <td className="py-2 pr-4">
                         <select value={d.availability_status} onChange={e => setAvailability(d, e.target.value)}
-                          className={cx('text-[11px] font-bold px-2 py-1.5 rounded-lg border-0 cursor-pointer focus:ring-2',
+                          className={cx('text-caption font-bold px-2 py-2 rounded-lg border-0 cursor-pointer focus:ring-2',
                             d.availability_status === 'available' && 'bg-emerald-100 text-emerald-800',
                             d.availability_status === 'sold_out' && 'bg-red-100 text-red-700',
                             d.availability_status === 'temporarily_unavailable' && 'bg-amber-100 text-amber-800',
@@ -205,11 +205,11 @@ export default function Dishes() {
                           {Object.entries(AVAILABILITY).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
                         </select>
                       </td>
-                      <td className="py-2.5 pr-3">
-                        <div className="flex justify-end gap-1">
-                          <button title="Edit recipe" onClick={() => setRecipeFor(d)} className="p-1.5 rounded-lg hover:bg-cafe-100 dark:hover:bg-cafe-900 text-cafe-500"><Package size={15} /></button>
-                          <button title="Edit" onClick={() => setEditing(d)} className="p-1.5 rounded-lg hover:bg-cafe-100 dark:hover:bg-cafe-900 text-cafe-600"><Pencil size={15} /></button>
-                          <button title="Delete" onClick={() => deleteDish(d)} className="p-1.5 rounded-lg hover:bg-red-50 text-cafe-500 hover:text-red-600"><Trash2 size={15} /></button>
+                      <td className="py-2 pr-4">
+                        <div className="flex justify-end gap-2">
+                          <button title="Edit recipe" onClick={() => setRecipeFor(d)} className="p-2 rounded-lg hover:bg-cafe-100 dark:hover:bg-cafe-900 text-cafe-500"><Package size={15} /></button>
+                          <button title="Edit" onClick={() => setEditing(d)} className="p-2 rounded-lg hover:bg-cafe-100 dark:hover:bg-cafe-900 text-cafe-600"><Pencil size={15} /></button>
+                          <button title="Delete" onClick={() => deleteDish(d)} className="p-2 rounded-lg hover:bg-red-50 text-cafe-500 hover:text-red-600"><Trash2 size={15} /></button>
                         </div>
                       </td>
                     </tr>
@@ -226,29 +226,29 @@ export default function Dishes() {
               <div className="h-36 bg-cafe-100 dark:bg-cafe-900 relative overflow-hidden">
                 {d.dish_image ? <img src={d.dish_image} alt="" className="h-full w-full object-cover group-hover:scale-105 transition duration-300" loading="lazy" />
                   : <div className="h-full flex items-center justify-center"><ImageIcon className="text-cafe-300" size={28} /></div>}
-                <div className="absolute top-2 left-2 flex gap-1.5">
-                  <span className="bg-white/95 dark:bg-black/80 rounded-lg px-2 py-1 flex items-center gap-1"><VegMark type={d.food_type} size={11} /></span>
-                  {d.is_bestseller && <span className="bg-gold rounded-lg px-2 py-1 text-[10px] font-bold flex items-center gap-0.5 text-cafe-950"><Star size={10} className="fill-cafe-950" />HOT</span>}
+                <div className="absolute top-2 left-2 flex gap-2">
+                  <span className="bg-white/95 dark:bg-black/80 rounded-lg px-2 py-2 flex items-center gap-2"><VegMark type={d.food_type} size={11} /></span>
+                  {d.is_bestseller && <span className="bg-gold rounded-lg px-2 py-2 text-caption font-bold flex items-center gap-0.5 text-cafe-950"><Star size={10} className="fill-cafe-950" />HOT</span>}
                 </div>
                 <select value={d.availability_status} onClick={e => e.stopPropagation()} onChange={e => { e.stopPropagation(); setAvailability(d, e.target.value); }}
-                  className="absolute top-2 right-2 text-[10px] font-bold px-1.5 py-1 rounded-lg border-0 cursor-pointer">
+                  className="absolute top-2 right-2 text-caption font-bold px-2 py-2 rounded-lg border-0 cursor-pointer">
                   {Object.entries(AVAILABILITY).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
                 </select>
               </div>
-              <div className="p-3.5">
-                <p className="font-bold text-sm truncate">{d.dish_name}</p>
-                <p className="text-xs text-cafe-500 line-clamp-2 h-8 overflow-hidden mt-0.5">{d.description || 'No description'}</p>
-                <div className="flex items-center justify-between mt-2.5">
+              <div className="p-4">
+                <p className="font-bold text-body truncate">{d.dish_name}</p>
+                <p className="text-caption text-cafe-500 line-clamp-2 h-8 overflow-hidden mt-0.5">{d.description || 'No description'}</p>
+                <div className="flex items-center justify-between mt-2">
                   <div>
                     {d.discount_price != null ? (
                       <><span className="font-bold text-emerald-700 dark:text-emerald-400">{inr(d.discount_price)}</span>
-                        <span className="text-xs text-cafe-400 line-through ml-1">{inr(d.price)}</span></>
+                        <span className="text-caption text-cafe-400 line-through ml-2">{inr(d.price)}</span></>
                     ) : <span className="font-bold">{inr(d.price)}</span>}
-                    <p className="text-[10px] text-cafe-500">{catName(d.category_id)} · {d.preparation_time}m</p>
+                    <p className="text-caption text-cafe-500">{catName(d.category_id)} · {d.preparation_time}m</p>
                   </div>
-                  <div className="flex gap-1" onClick={e => e.stopPropagation()}>
-                    <button onClick={() => setRecipeFor(d)} className="p-1.5 rounded-lg hover:bg-cafe-100 dark:hover:bg-cafe-900 text-cafe-500" title="Recipe"><Package size={14} /></button>
-                    <button onClick={() => deleteDish(d)} className="p-1.5 rounded-lg hover:bg-red-50 text-cafe-500 hover:text-red-600" title="Delete"><Trash2 size={14} /></button>
+                  <div className="flex gap-2" onClick={e => e.stopPropagation()}>
+                    <button onClick={() => setRecipeFor(d)} className="p-2 rounded-lg hover:bg-cafe-100 dark:hover:bg-cafe-900 text-cafe-500" title="Recipe"><Package size={14} /></button>
+                    <button onClick={() => deleteDish(d)} className="p-2 rounded-lg hover:bg-red-50 text-cafe-500 hover:text-red-600" title="Delete"><Trash2 size={14} /></button>
                   </div>
                 </div>
               </div>
@@ -344,19 +344,19 @@ function DishModal({ dish, categories, onClose, onSaved }) {
         <Button variant="ghost" onClick={onClose}>Cancel</Button>
         <Button loading={busy} onClick={save}>{isNew ? 'Add to Menu' : 'Save Changes'}</Button>
       </>}>
-      <div className="grid md:grid-cols-2 gap-5">
+      <div className="grid md:grid-cols-2 gap-6">
         {/* Left column */}
         <div className="space-y-4">
           <div className="flex gap-4 items-start">
             <div className="h-24 w-24 rounded-2xl bg-cafe-100 dark:bg-cafe-900 overflow-hidden shrink-0 border border-cafe-200 dark:border-cafe-800 flex items-center justify-center relative group">
               {preview ? <img src={preview} alt="" className="h-full w-full object-cover" />
                 : <ImageIcon size={26} className="text-cafe-300" />}
-              <label className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center cursor-pointer transition text-white text-xs font-bold">
+              <label className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center cursor-pointer transition text-white text-caption font-bold">
                 Change
                 <input type="file" accept="image/*" className="hidden" onChange={pickFile} />
               </label>
             </div>
-            <div className="flex-1 space-y-3">
+            <div className="flex-1 space-y-4">
               <Field label="Dish name" required error={errors.dish_name}>
                 <Input value={form.dish_name} onChange={e => set('dish_name', e.target.value)} placeholder="e.g. Butter Chicken" maxLength={120} />
               </Field>
@@ -364,7 +364,7 @@ function DishModal({ dish, categories, onClose, onSaved }) {
                 <div className="flex gap-2">
                   {[['veg', 'Vegetarian'], ['non-veg', 'Non-Veg']].map(([v, l]) => (
                     <button key={v} type="button" onClick={() => set('food_type', v)}
-                      className={cx('flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl border-2 text-sm font-medium transition',
+                      className={cx('flex-1 flex items-center justify-center gap-2 py-2 rounded-xl border-2 text-body font-medium transition',
                         form.food_type === v ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-900/20 text-emerald-800 dark:text-emerald-300' : 'border-cafe-200 dark:border-cafe-800 text-cafe-500')}>
                       <VegMark type={v} size={13} />{l}
                     </button>
@@ -378,7 +378,7 @@ function DishModal({ dish, categories, onClose, onSaved }) {
             <Textarea value={form.description} onChange={e => set('description', e.target.value)} placeholder="What makes this dish special…" maxLength={1000} />
           </Field>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-4">
             <Field label="Category" required error={errors.category_id}>
               <Select value={form.category_id} onChange={e => set('category_id', e.target.value ? Number(e.target.value) : '')}>
                 <option value="">Select…</option>
@@ -411,7 +411,7 @@ function DishModal({ dish, categories, onClose, onSaved }) {
             </Select>
           </Field>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-4">
             <Field label="Available from" hint="Scheduled menu window">
               <Input type="time" value={form.available_from} onChange={e => set('available_from', e.target.value)} />
             </Field>
@@ -425,29 +425,29 @@ function DishModal({ dish, categories, onClose, onSaved }) {
         {/* Right column — customisation */}
         <div className="space-y-4">
           <div className="p-4 rounded-2xl bg-cafe-50 dark:bg-cafe-900/50 border border-cafe-100 dark:border-cafe-900">
-            <div className="flex items-center justify-between mb-2.5">
-              <p className="text-sm font-bold flex items-center gap-1.5"><Layers size={14} className="text-gold" /> Add-ons & Customisation</p>
+            <div className="flex items-center justify-between mb-2">
+              <p className="text-body font-bold flex items-center gap-2"><Layers size={14} className="text-gold" /> Add-ons & Customisation</p>
               <Button size="sm" variant="outline" icon={Plus} onClick={() => set('addons', [...(form.addons || []), { name: '', price: 0 }])}>Add-on</Button>
             </div>
             <div className="space-y-2">
               {(form.addons || []).map((a, i) => arrRow('addons', a, i, 'price', 'Add-on name (e.g. Extra Cheese)'))}
-              {!form.addons?.length && <p className="text-xs text-cafe-500 py-1">No add-ons yet — e.g. “Extra Cheese ₹40”.</p>}
+              {!form.addons?.length && <p className="text-caption text-cafe-500 py-2">No add-ons yet — e.g. “Extra Cheese ₹40”.</p>}
             </div>
           </div>
 
           <div className="p-4 rounded-2xl bg-cafe-50 dark:bg-cafe-900/50 border border-cafe-100 dark:border-cafe-900">
-            <div className="flex items-center justify-between mb-2.5">
-              <p className="text-sm font-bold flex items-center gap-1.5"><Copy size={14} className="text-gold" /> Portion Sizes</p>
+            <div className="flex items-center justify-between mb-2">
+              <p className="text-body font-bold flex items-center gap-2"><Copy size={14} className="text-gold" /> Portion Sizes</p>
               <Button size="sm" variant="outline" icon={Plus} onClick={() => set('sizes', [...(form.sizes || []), { name: '', price_delta: 0 }])}>Size</Button>
             </div>
             <div className="space-y-2">
               {(form.sizes || []).map((s, i) => arrRow('sizes', s, i, 'price_delta', 'Size name (e.g. Large)'))}
-              {!form.sizes?.length && <p className="text-xs text-cafe-500 py-1">No sizes yet — price delta is added to the base price.</p>}
+              {!form.sizes?.length && <p className="text-caption text-cafe-500 py-2">No sizes yet — price delta is added to the base price.</p>}
             </div>
           </div>
 
-          <div className="p-4 rounded-2xl border border-dashed border-cafe-300 dark:border-cafe-700 text-xs text-cafe-500">
-            <p className="font-semibold text-cafe-700 dark:text-cafe-300 mb-1">Live sync</p>
+          <div className="p-4 rounded-2xl border border-dashed border-cafe-300 dark:border-cafe-700 text-caption text-cafe-500">
+            <p className="font-semibold text-cafe-700 dark:text-cafe-300 mb-2">Live sync</p>
             Saving instantly updates every customer QR menu — no QR regeneration needed. Availability changes reflect immediately.
           </div>
         </div>
@@ -481,7 +481,7 @@ function RecipeModal({ dish, onClose }) {
   return (
     <Modal open onClose={onClose} title={`Recipe · ${dish.dish_name}`} size="md"
       footer={<><Button variant="ghost" onClick={onClose}>Close</Button><Button loading={saving} onClick={save}>Save Recipe</Button></>}>
-      <p className="text-sm text-cafe-500 mb-3">Ingredient usage per serving. When an order with this dish is completed, stock reduces automatically.</p>
+      <p className="text-body text-cafe-500 mb-4">Ingredient usage per serving. When an order with this dish is completed, stock reduces automatically.</p>
       <div className="space-y-2">
         {items.map((it, i) => (
           <div key={i} className="flex gap-2 items-center">
@@ -491,14 +491,14 @@ function RecipeModal({ dish, onClose }) {
             </Select>
             <Input type="number" min="0" step="0.001" value={it.quantity} placeholder="Qty"
               onChange={e => setItems(arr => arr.map((x, j) => j === i ? { ...x, quantity: e.target.value } : x))} className="w-28 !py-2" />
-            <span className="text-xs text-cafe-500 w-10">{it.unit || ''}</span>
+            <span className="text-caption text-cafe-500 w-10">{it.unit || ''}</span>
             <button onClick={() => setItems(arr => arr.filter((_, j) => j !== i))} className="p-2 text-red-500 hover:bg-red-50 rounded-lg"><Trash2 size={14} /></button>
           </div>
         ))}
         {!items.length && <EmptyState icon={Package} title="No ingredients linked" message="Add ingredients used per serving of this dish" />}
       </div>
-      <Button variant="outline" size="sm" icon={Plus} className="mt-3" onClick={() => setItems(a => [...a, { ingredient_id: '', quantity: '' }])}>Add ingredient</Button>
-      <p className="text-xs text-cafe-500 mt-3">Tip: manage ingredients in the <b>Inventory</b> module first.</p>
+      <Button variant="outline" size="sm" icon={Plus} className="mt-4" onClick={() => setItems(a => [...a, { ingredient_id: '', quantity: '' }])}>Add ingredient</Button>
+      <p className="text-caption text-cafe-500 mt-4">Tip: manage ingredients in the <b>Inventory</b> module first.</p>
     </Modal>
   );
 }

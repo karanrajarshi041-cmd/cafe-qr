@@ -58,22 +58,22 @@ export default function Reports() {
         </>} />
 
       <div className="flex flex-wrap items-center gap-2 mb-4">
-        <div className="flex bg-cafe-100 dark:bg-cafe-900 rounded-xl p-1">
+        <div className="flex bg-cafe-100 dark:bg-cafe-900 rounded-xl p-2">
           {PERIODS.map(([id, label]) => (
             <button key={id} onClick={() => setPeriod(id)}
-              className={cx('px-3.5 py-1.5 rounded-lg text-xs font-bold transition',
+              className={cx('px-4 py-2 rounded-lg text-caption font-bold transition',
                 period === id ? 'bg-white dark:bg-cafe-800 shadow text-cafe-900 dark:text-gold' : 'text-cafe-500')}>
               {label}
             </button>
           ))}
         </div>
         {period === 'custom' && (
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-2">
             <input type="date" value={custom.from} onChange={e => setCustom(c => ({ ...c, from: e.target.value }))}
-              className="px-3 py-2 rounded-xl border border-cafe-200 dark:border-cafe-800 bg-white dark:bg-cafe-900 text-sm" />
+              className="px-4 py-2 rounded-xl border border-cafe-200 dark:border-cafe-800 bg-white/80 dark:bg-cafe-900/80 backdrop-blur text-body" />
             <span className="text-cafe-400">→</span>
             <input type="date" value={custom.to} onChange={e => setCustom(c => ({ ...c, to: e.target.value }))}
-              className="px-3 py-2 rounded-xl border border-cafe-200 dark:border-cafe-800 bg-white dark:bg-cafe-900 text-sm" />
+              className="px-4 py-2 rounded-xl border border-cafe-200 dark:border-cafe-800 bg-white/80 dark:bg-cafe-900/80 backdrop-blur text-body" />
           </div>
         )}
         <div className="flex-1" />
@@ -86,7 +86,7 @@ export default function Reports() {
         <div className="animate-fade-in">
           {tab === 'sales' && <SalesView d={data} />}
           {tab === 'items' && <TableCard rows={data.rows} columns={['dish_name', 'quantity', 'revenue', 'orders']} headers={['Item', 'Qty Sold', 'Revenue', 'Orders']}
-            cellRender={(r, c) => c === 'revenue' ? inr(r[c]) : c === 'dish_name' ? <span className="flex items-center gap-1.5"><VegMark type={r.food_type} size={10} />{r.dish_name}</span> : r[c]} />}
+            cellRender={(r, c) => c === 'revenue' ? inr(r[c]) : c === 'dish_name' ? <span className="flex items-center gap-2"><VegMark type={r.food_type} size={10} />{r.dish_name}</span> : r[c]} />}
           {tab === 'categories' && <CategoryView d={data} />}
           {tab === 'payments' && <PaymentsView d={data} />}
           {tab === 'gst' && <GstView d={data} />}
@@ -111,12 +111,12 @@ function SalesView({ d }) {
   ];
   return (
     <>
-      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 mb-4">
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-4 mb-4">
         {kposSafe(kpis)}
       </div>
       <div className="grid lg:grid-cols-3 gap-4">
-        <Card className="lg:col-span-2 p-5">
-          <p className="font-display font-bold mb-3">Revenue trend</p>
+        <Card className="lg:col-span-2 p-6">
+          <p className="font-display font-bold mb-4">Revenue trend</p>
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={d.series}>
@@ -129,17 +129,17 @@ function SalesView({ d }) {
             </ResponsiveContainer>
           </div>
         </Card>
-        <Card className="p-5">
-          <p className="font-display font-bold mb-3">Top items</p>
-          <div className="space-y-2.5">
+        <Card className="p-6">
+          <p className="font-display font-bold mb-4">Top items</p>
+          <div className="space-y-2">
             {d.top_items.map((t, i) => (
-              <div key={t.dish_name} className="flex items-center gap-2 text-sm">
-                <span className="w-5 text-xs font-bold text-cafe-400">{i + 1}</span>
-                <span className="flex-1 truncate flex items-center gap-1.5"><VegMark type={t.food_type} size={10} />{t.dish_name}</span>
+              <div key={t.dish_name} className="flex items-center gap-2 text-body">
+                <span className="w-5 text-caption font-bold text-cafe-400">{i + 1}</span>
+                <span className="flex-1 truncate flex items-center gap-2"><VegMark type={t.food_type} size={10} />{t.dish_name}</span>
                 <span className="font-bold">{t.qty}×</span>
               </div>
             ))}
-            {!d.top_items.length && <p className="text-sm text-cafe-400">No sales in this period.</p>}
+            {!d.top_items.length && <p className="text-body text-cafe-400">No sales in this period.</p>}
           </div>
         </Card>
       </div>
@@ -147,8 +147,8 @@ function SalesView({ d }) {
   );
 }
 const kposSafe = (k) => k.map(([l, v]) => (
-  <Card key={l} className="p-3.5"><p className="text-[11px] uppercase font-bold text-cafe-500">{l}</p>
-    <p className="font-display text-lg font-bold">{v}</p></Card>
+  <Card key={l} className="p-4"><p className="text-caption uppercase font-bold text-cafe-500">{l}</p>
+    <p className="font-display text-title font-bold">{v}</p></Card>
 ));
 
 function TableCard({ rows, columns, headers, cellRender }) {
@@ -156,15 +156,15 @@ function TableCard({ rows, columns, headers, cellRender }) {
   return (
     <Card className="overflow-hidden">
       <div className="overflow-x-auto max-h-[70vh] overflow-y-auto">
-        <table className="w-full text-sm">
-          <thead className="bg-cafe-50 dark:bg-cafe-900/60 text-xs uppercase text-cafe-500 text-left sticky top-0">
-            <tr>{headers.map((h, i) => <th key={h} className={cx('p-3', i > 0 && 'text-right')}>{h}</th>)}</tr>
+        <table className="w-full text-body">
+          <thead className="bg-cafe-50 dark:bg-cafe-900/60 text-caption uppercase text-cafe-500 text-left sticky top-0">
+            <tr>{headers.map((h, i) => <th key={h} className={cx('p-4', i > 0 && 'text-right')}>{h}</th>)}</tr>
           </thead>
           <tbody>
             {rows.map((r, ri) => (
               <tr key={ri} className="border-t border-cafe-100 dark:border-cafe-900">
                 {columns.map((c, ci) => (
-                  <td key={c} className={cx('p-3', ci > 0 && 'text-right', ci === 0 && 'font-medium')}>{cellRender ? cellRender(r, c) : r[c]}</td>
+                  <td key={c} className={cx('p-4', ci > 0 && 'text-right', ci === 0 && 'font-medium')}>{cellRender ? cellRender(r, c) : r[c]}</td>
                 ))}
               </tr>
             ))}
@@ -179,7 +179,7 @@ function CategoryView({ d }) {
   if (!d.rows?.length) return <EmptyState icon={PieChart} title="No data" />;
   return (
     <div className="grid lg:grid-cols-2 gap-4">
-      <Card className="p-5 h-80">
+      <Card className="p-6 h-80">
         <p className="font-display font-bold mb-2">Revenue share</p>
         <ResponsiveContainer width="100%" height="85%">
           <PChart>
@@ -200,19 +200,19 @@ function CategoryView({ d }) {
 function PaymentsView({ d }) {
   return (
     <>
-      <div className="grid sm:grid-cols-4 gap-3 mb-4">
+      <div className="grid sm:grid-cols-4 gap-4 mb-4">
         {d.rows.map(r => (
           <Card key={r.method} className="p-4">
-            <p className="text-[11px] uppercase font-bold text-cafe-500">{r.method}</p>
-            <p className="font-display text-xl font-bold">{inr(r.total)}</p>
-            <p className="text-xs text-cafe-500">{r.transactions} transactions</p>
+            <p className="text-caption uppercase font-bold text-cafe-500">{r.method}</p>
+            <p className="font-display text-title font-bold">{inr(r.total)}</p>
+            <p className="text-caption text-cafe-500">{r.transactions} transactions</p>
           </Card>
         ))}
-        {!d.rows.length && <p className="text-sm text-cafe-400">No payments in period.</p>}
+        {!d.rows.length && <p className="text-body text-cafe-400">No payments in period.</p>}
       </div>
       {Number(d.refunds.total) > 0 && (
         <Card className="p-4 border-red-200 dark:border-red-900">
-          <p className="text-sm font-bold text-red-600">Refunds: {inr(d.refunds.total)} ({d.refunds.count})</p>
+          <p className="text-body font-bold text-red-600">Refunds: {inr(d.refunds.total)} ({d.refunds.count})</p>
         </Card>
       )}
       <TableCard rows={d.rows} columns={['method', 'transactions', 'total']} headers={['Method', 'Transactions', 'Total']}
@@ -224,7 +224,7 @@ function PaymentsView({ d }) {
 function GstView({ d }) {
   return (
     <>
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
         <Kpi l="Taxable base" v={inr(d.totals.taxable_base)} />
         <Kpi l={`GST @ ${d.gst_percent}%`} v={inr(d.totals.tax_collected)} />
         <Kpi l="Service charge" v={inr(d.totals.service_collected)} />
@@ -236,12 +236,12 @@ function GstView({ d }) {
     </>
   );
 }
-const Kpi = ({ l, v }) => <Card className="p-3.5"><p className="text-[11px] uppercase font-bold text-cafe-500">{l}</p><p className="font-display text-lg font-bold">{v}</p></Card>;
+const Kpi = ({ l, v }) => <Card className="p-4"><p className="text-caption uppercase font-bold text-cafe-500">{l}</p><p className="font-display text-title font-bold">{v}</p></Card>;
 
 function DiscountsView({ d }) {
   return (
     <>
-      <div className="grid sm:grid-cols-2 gap-3 mb-4">
+      <div className="grid sm:grid-cols-2 gap-4 mb-4">
         <Kpi l="Orders with discount" v={d.orders_with_discount || 0} />
         <Kpi l="Happy-hour savings" v={inr(d.happy_hour_discount)} />
       </div>
@@ -254,7 +254,7 @@ function DiscountsView({ d }) {
 function CancelledView({ d }) {
   return (
     <>
-      <div className="grid sm:grid-cols-2 gap-3 mb-4">
+      <div className="grid sm:grid-cols-2 gap-4 mb-4">
         <Kpi l="Cancelled orders" v={d.count} />
         <Kpi l="Lost revenue" v={inr(d.lost_revenue)} />
       </div>
@@ -268,7 +268,7 @@ function CancelledView({ d }) {
 function InventoryView({ d }) {
   return (
     <>
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
         <Kpi l="Stock value" v={inr(d.stock_value)} />
         <Kpi l="Ingredients" v={d.stock.length} />
         <Kpi l="Low stock" v={d.low_stock.length} />
@@ -288,20 +288,20 @@ function InventoryView({ d }) {
 function FeedbackView({ d }) {
   return (
     <>
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
         <Kpi l="Reviews" v={d.summary.count} />
         <Kpi l="Average" v={d.summary.avg_rating ? `${d.summary.avg_rating}★` : '—'} />
         <Kpi l="Positive (4-5★)" v={d.summary.positive} />
         <Kpi l="Negative (1-2★)" v={d.summary.negative} />
       </div>
-      <Card className="p-5 max-w-md">
-        <p className="font-display font-bold mb-3">Rating distribution</p>
+      <Card className="p-6 max-w-md">
+        <p className="font-display font-bold mb-4">Rating distribution</p>
         <div className="space-y-2">
           {[5, 4, 3, 2, 1].map(r => {
             const n = d.distribution.find(x => x.rating === r)?.count || 0;
             const total = d.summary.count || 1;
             return (
-              <div key={r} className="flex items-center gap-2 text-sm">
+              <div key={r} className="flex items-center gap-2 text-body">
                 <span className="w-6 text-cafe-500">{r}★</span>
                 <div className="flex-1 h-3 rounded-full bg-cafe-100 dark:bg-cafe-900 overflow-hidden">
                   <div className="h-full bg-gold rounded-full transition-all" style={{ width: `${(n / total) * 100}%` }} />

@@ -4,6 +4,7 @@ import { useAuth } from './store';
 import { api } from './api';
 import { Spinner } from './components/ui';
 import AdminLayout from './components/AdminLayout';
+import AmbientBackground from './components/Ambient';
 
 // Keep the initial login/customer experience small. Each route downloads its
 // own page (and charting code) only when that route is opened.
@@ -43,8 +44,8 @@ function AdminOnly({ children, roles }) {
   if (roles && user && user.role !== 'super_admin' && !roles.includes(user.role)) {
     return (
       <div className="p-8 text-center">
-        <p className="font-display text-xl font-bold">🔒 Restricted area</p>
-        <p className="text-sm text-cafe-500 mt-2">Your role ({user.role}) doesn't have permission to view this page.</p>
+        <p className="font-display text-title font-bold">🔒 Restricted area</p>
+        <p className="text-body text-secondary mt-2">Your role ({user.role}) doesn't have permission to view this page.</p>
       </div>
     );
   }
@@ -63,6 +64,7 @@ export default function App() {
 
   return (
     <HashRouter>
+      <AmbientBackground />
       <Routes>
         <Route path="/t/:token" element={<Page><CustomerMenu /></Page>} />
         <Route path="/login" element={<Page><Login /></Page>} />

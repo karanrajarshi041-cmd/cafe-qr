@@ -2,11 +2,41 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ============================================================================
+   Café QR Design System — 5 principles
+   1 · Visual hierarchy   2 · 8-point grid   3 · 4 font sizes
+   4 · Layered glass      5 · Ambient light
+   ========================================================================== */
+
 @layer base {
+  :root {
+    /* 2 · 8-point grid tokens */
+    --space-1: 8px;  --space-2: 16px; --space-3: 24px;
+    --space-4: 32px; --space-6: 48px; --space-8: 64px;
+    /* 3 · 4 font sizes */
+    --fs-caption: 12px; --fs-body: 14px; --fs-title: 20px; --fs-display: 32px;
+    /* 5 · Ambient light palette (warm café) */
+    --ambient-gold: 217, 155, 47;
+    --ambient-warm: 193, 133, 63;
+    --ambient-rose: 224, 122, 95;
+  }
+
   html { -webkit-tap-highlight-color: transparent; }
   body {
     @apply bg-cafe-50 text-cafe-950 font-sans antialiased dark:bg-[#16110c] dark:text-cafe-100;
+    font-size: var(--fs-body);
+    /* 5 · Ambient light — soft warm wash behind everything (Ambient.jsx adds the orbs) */
+    background-image:
+      radial-gradient(1200px 600px at 85% -10%, rgba(var(--ambient-gold), 0.10), transparent 60%),
+      radial-gradient(900px 500px at -10% 110%, rgba(var(--ambient-warm), 0.08), transparent 60%);
+    background-attachment: fixed;
   }
+  .dark body {
+    background-image:
+      radial-gradient(1200px 600px at 85% -10%, rgba(var(--ambient-gold), 0.07), transparent 60%),
+      radial-gradient(900px 500px at -10% 110%, rgba(var(--ambient-warm), 0.05), transparent 60%);
+  }
+
   ::-webkit-scrollbar { width: 8px; height: 8px; }
   ::-webkit-scrollbar-track { background: transparent; }
   ::-webkit-scrollbar-thumb { background: rgba(124, 74, 33, 0.25); border-radius: 8px; }
@@ -16,6 +46,62 @@
 @layer components {
   .btn-scroll::-webkit-scrollbar { display: none; }
   .btn-scroll { scrollbar-width: none; }
+
+  /* ------------------------------------------------------------------------
+     1 · VISUAL HIERARCHY — 4 type levels × 3 color levels
+     Display (32, serif, bold) > Title (20, semibold) > Body (14) > Caption (12)
+     Color: primary 100% · secondary 70% · tertiary 50% (use opacity steps)
+     ------------------------------------------------------------------------ */
+  .h-display { @apply font-display font-bold text-display text-cafe-950 dark:text-cafe-50; }
+  .h-title   { @apply font-semibold text-title text-cafe-950 dark:text-cafe-50; }
+  .h-body    { @apply text-body text-cafe-900 dark:text-cafe-100; }
+  .h-caption { @apply text-caption font-medium text-cafe-500 dark:text-cafe-400; }
+  .h-label   { @apply text-caption font-bold uppercase tracking-widest text-cafe-500 dark:text-cafe-400; }
+  /* secondary / tertiary text steps */
+  .text-secondary { @apply text-cafe-700/70 dark:text-cafe-300/70; }
+  .text-tertiary  { @apply text-cafe-600/50 dark:text-cafe-400/50; }
+
+  /* ------------------------------------------------------------------------
+     4 · LAYERED GLASS — 3 depths. Always pair with a border + shadow.
+     glass-1 subtle (cards, chips) · glass-2 standard (headers, bars)
+     glass-3 floating (modals, sheets, menus)
+     ------------------------------------------------------------------------ */
+  .glass-1 {
+    @apply bg-white/60 dark:bg-white/[0.04] backdrop-blur-md border border-white/50 dark:border-white/10 shadow-glass-1;
+  }
+  .glass-2 {
+    @apply bg-white/75 dark:bg-cafe-950/60 backdrop-blur-xl border border-white/60 dark:border-white/10 shadow-glass-2;
+  }
+  .glass-3 {
+    @apply bg-white/85 dark:bg-cafe-950/80 backdrop-blur-2xl border border-white/70 dark:border-white/10 shadow-glass-3;
+  }
+  /* dark surfaces (sidebar, customer header) — glass over deep café brown */
+  .glass-dark {
+    @apply bg-cafe-950/80 dark:bg-black/50 backdrop-blur-2xl border-white/10;
+  }
+
+  /* ------------------------------------------------------------------------
+     5 · AMBIENT LIGHT — warm glow layer + card glows
+     ------------------------------------------------------------------------ */
+  .ambient-bg { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+  .ambient-orb { position: absolute; border-radius: 9999px; filter: blur(80px); will-change: transform, opacity; }
+  .ambient-orb-gold  { background: radial-gradient(circle, rgba(var(--ambient-gold), 0.28), transparent 70%); }
+  .ambient-orb-warm  { background: radial-gradient(circle, rgba(var(--ambient-warm), 0.22), transparent 70%); }
+  .ambient-orb-rose  { background: radial-gradient(circle, rgba(var(--ambient-rose), 0.14), transparent 70%); }
+  .dark .ambient-orb-gold { background: radial-gradient(circle, rgba(var(--ambient-gold), 0.16), transparent 70%); }
+  .dark .ambient-orb-warm { background: radial-gradient(circle, rgba(var(--ambient-warm), 0.12), transparent 70%); }
+  .dark .ambient-orb-rose { background: radial-gradient(circle, rgba(var(--ambient-rose), 0.08), transparent 70%); }
+  /* vignette — keeps edges calm so content stays the focus */
+  .ambient-vignette {
+    position: absolute; inset: 0;
+    background: radial-gradient(ellipse at center, transparent 55%, rgba(59, 35, 20, 0.06) 100%);
+  }
+  .dark .ambient-vignette { background: radial-gradient(ellipse at center, transparent 55%, rgba(0, 0, 0, 0.35) 100%); }
+
+  /* ambient glow on hover for interactive cards */
+  .card-ambient { transition: box-shadow .35s ease, transform .35s ease, border-color .35s ease; }
+  .card-ambient:hover { @apply shadow-ambient-lg border-gold/30; }
+
   /* Printable invoice */
   .invoice-print { display: none; }
   @media print {
@@ -102,11 +188,13 @@
   }
   .animate-liquid-wave { animation: liquid-wave 2s ease-in-out infinite; }
 
-  /* Reduced motion: kill the fancy stuff, keep it usable */
+  /* Reduced motion: kill the fancy stuff, keep it usable.
+     Ambient light becomes static (no drift/pulse) — still warm, just calm. */
   @media (prefers-reduced-motion: reduce) {
     .animate-toggle-squash, .animate-heart-pop, .animate-heart-particle,
     .animate-liquid-bubble, .animate-liquid-wave, .animate-progress-slide,
-    .animate-origin-menu, .animate-handoff, .skeleton-shimmer::after { animation: none !important; }
+    .animate-origin-menu, .animate-handoff, .skeleton-shimmer::after,
+    .animate-ambient-drift, .animate-ambient-pulse { animation: none !important; }
     *, *::before, *::after {
       animation-duration: .01ms !important;
       animation-iteration-count: 1 !important;

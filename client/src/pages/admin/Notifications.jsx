@@ -56,18 +56,18 @@ export default function Notifications() {
             const meta = TYPE_META[n.type] || { icon: Bell, tone: 'bg-cafe-100 text-cafe-700 dark:bg-cafe-900' };
             return (
               <div key={n.id} onClick={() => markRead(n)}
-                className={cx('p-4 flex gap-3 items-start cursor-pointer transition hover:bg-cafe-50 dark:hover:bg-cafe-900/40',
+                className={cx('p-4 flex gap-4 items-start cursor-pointer transition hover:bg-cafe-50 dark:hover:bg-cafe-900/40',
                   !n.is_read && 'bg-gold-soft/30 dark:bg-gold/5')}>
                 <span className={cx('p-2 rounded-xl shrink-0', meta.tone)}><meta.icon size={16} /></span>
                 <div className="min-w-0 flex-1">
-                  <p className={cx('text-sm', !n.is_read ? 'font-bold text-cafe-950 dark:text-cafe-50' : 'font-medium text-cafe-700 dark:text-cafe-200')}>
+                  <p className={cx('text-body', !n.is_read ? 'font-bold text-cafe-950 dark:text-cafe-50' : 'font-medium text-cafe-700 dark:text-cafe-200')}>
                     {n.title}
-                    {!n.is_read && <span className="inline-block h-2 w-2 rounded-full bg-gold ml-1.5 align-middle" />}
+                    {!n.is_read && <span className="inline-block h-2 w-2 rounded-full bg-gold ml-2 align-middle" />}
                   </p>
-                  <p className="text-xs text-cafe-500 mt-0.5">{n.message}</p>
-                  <p className="text-[11px] text-cafe-400 mt-1">{timeAgo(n.created_at)}</p>
+                  <p className="text-caption text-secondary mt-2">{n.message}</p>
+                  <p className="text-caption text-cafe-400 mt-2">{timeAgo(n.created_at)}</p>
                 </div>
-                <button onClick={e => { e.stopPropagation(); remove(n); }} className="p-1.5 rounded-lg hover:bg-red-50 text-cafe-400 hover:text-red-500 shrink-0"><Trash2 size={14} /></button>
+                <button onClick={e => { e.stopPropagation(); remove(n); }} className="p-2 rounded-lg hover:bg-red-50 text-cafe-400 hover:text-red-500 shrink-0"><Trash2 size={14} /></button>
               </div>
             );
           })}
