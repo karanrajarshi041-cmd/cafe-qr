@@ -80,14 +80,17 @@
     @apply bg-cafe-950/95 dark:bg-black/60 backdrop-blur-2xl border-white/10;
   }
 
-  /* Login brand panel: café banner under a deep espresso veil (white text
-     stays crisp), with the same subtle warm light as before on top. */
+  /* Login brand panel: portrait café banner under a deep espresso veil
+     (white text stays crisp), with the same subtle warm light as before
+     on top. The PORTRAIT banner is used here (not the wide site banner):
+     this panel is tall/narrow, so the portrait artwork fits it properly
+     instead of being zoomed in and cropped at the sides. */
   .login-brand {
     background:
       radial-gradient(circle at 12% 8%, rgba(183, 124, 58, 0.28), transparent 34%),
       radial-gradient(circle at 88% 92%, rgba(183, 124, 58, 0.18), transparent 38%),
       linear-gradient(rgba(24, 24, 22, 0.82), rgba(24, 24, 22, 0.92)),
-      url('/cafe-banner.jpg') center / cover no-repeat,
+      url('/cafe-banner-portrait.jpg') center / cover no-repeat,
       linear-gradient(135deg, #2f251b 0%, #221d18 48%, #181816 100%);
   }
 
