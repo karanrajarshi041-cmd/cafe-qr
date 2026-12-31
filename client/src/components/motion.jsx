@@ -39,7 +39,7 @@ export function ExpandableSearch({ value = '', onChange, placeholder = 'Searchâ€
         className={cx(
           'flex items-center overflow-hidden rounded-xl border bg-white dark:bg-cafe-900 transition-all duration-300 ease-[cubic-bezier(.34,1.4,.64,1)]',
           open
-            ? cx('w-full border-gold/70 shadow-[0_0_0_3px_rgba(217,155,47,.15)]', expandWidth)
+            ? cx('w-full border-gold/70 shadow-[0_0_0_3px_rgba(183,124,58,.18)]', expandWidth)
             : 'w-10 h-10 justify-center border-cafe-200 dark:border-cafe-800 cursor-pointer hover:border-gold'
         )}
         style={{ height: open ? 44 : 40 }}

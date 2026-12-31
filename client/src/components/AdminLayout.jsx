@@ -52,7 +52,7 @@ export default function AdminLayout() {
   const sidebar = (
     <div className="flex flex-col h-full">
       <div className="px-6 py-4 flex items-center gap-2 border-b border-white/10">
-        <img src="/logo.png" alt="G.D. & Co. Cafe logo" className="h-12 w-12 rounded-full object-cover bg-[#f8f2e7] shadow shrink-0" />
+        <img src="/logo.png" alt="G.D. & Co. Cafe logo" className="h-12 w-12 rounded-full object-cover bg-[#f8f6f1] shadow shrink-0" />
         <div className="min-w-0">
           <p className="font-display font-bold text-title text-white leading-tight truncate">G.D. & Co. Cafe</p>
           <p className="text-caption uppercase tracking-widest text-gold/90">QR Ordering Suite</p>
@@ -133,7 +133,7 @@ export default function AdminLayout() {
             <Magnetic strength={0.25}>
               <NavLink to="/notifications" className="relative p-2 rounded-lg hover:bg-cafe-100 dark:hover:bg-white/10 text-cafe-600 dark:text-cafe-300">
                 <Bell size={17} />
-                {unread > 0 && <span className="absolute top-2 right-2 h-2.5 w-2.5 bg-red-500 rounded-full ring-2 ring-white dark:ring-[#16110c]" />}
+                {unread > 0 && <span className="absolute top-2 right-2 h-2.5 w-2.5 bg-red-500 rounded-full ring-2 ring-white dark:ring-[#181816]" />}
               </NavLink>
             </Magnetic>
             {/* Origin-Aware Menu — scales from the avatar click point */}

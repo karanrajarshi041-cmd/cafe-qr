@@ -109,7 +109,7 @@ function CafeTab({ s, save, busy }) {
         <div className="flex gap-6 flex-wrap">
           {[['primary_color', 'Primary'], ['accent_color', 'Accent']].map(([k, label]) => (
             <label key={k} className="flex items-center gap-4 cursor-pointer">
-              <input type="color" value={f[k] || '#7c4a21'} onChange={e => set(k, e.target.value)} className="h-12 w-12 rounded-xl cursor-pointer border-0" />
+              <input type="color" value={f[k] || '#342e28'} onChange={e => set(k, e.target.value)} className="h-12 w-12 rounded-xl cursor-pointer border-0" />
               <div><p className="text-body font-medium">{label}</p><p className="text-caption text-cafe-500 font-mono">{f[k]}</p></div>
             </label>
           ))}

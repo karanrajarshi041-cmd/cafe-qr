@@ -25,7 +25,7 @@ const TABS = [
   { id: 'staff', label: 'Staff', icon: Users },
   { id: 'feedback', label: 'Feedback', icon: Star },
 ];
-const COLORS = ['#7c4a21', '#d99b2f', '#b45309', '#0e7490', '#6d28d9', '#15803d', '#be185d', '#3b2314'];
+const COLORS = ['#342e28', '#b77c3a', '#9c652f', '#0e7490', '#6d28d9', '#15803d', '#be185d', '#181816'];
 
 export default function Reports() {
   const toast = useToast();
@@ -120,11 +120,11 @@ function SalesView({ d }) {
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={d.series}>
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(124,74,33,.12)" vertical={false} />
-                <XAxis dataKey="bucket" tick={{ fontSize: 10, fill: '#a39486' }} axisLine={false} tickLine={false} />
-                <YAxis tick={{ fontSize: 10, fill: '#a39486' }} axisLine={false} tickLine={false} tickFormatter={v => v >= 1000 ? `${(v / 1000).toFixed(0)}k` : v} />
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(101,92,81,.16)" vertical={false} />
+                <XAxis dataKey="bucket" tick={{ fontSize: 10, fill: '#7f7669' }} axisLine={false} tickLine={false} />
+                <YAxis tick={{ fontSize: 10, fill: '#7f7669' }} axisLine={false} tickLine={false} tickFormatter={v => v >= 1000 ? `${(v / 1000).toFixed(0)}k` : v} />
                 <Tooltip formatter={v => [inr(v), 'Revenue']} contentStyle={{ borderRadius: 12, fontSize: 12 }} />
-                <Bar dataKey="revenue" fill="#d99b2f" radius={[6, 6, 0, 0]} />
+                <Bar dataKey="revenue" fill="#b77c3a" radius={[6, 6, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
