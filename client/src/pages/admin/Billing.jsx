@@ -32,7 +32,7 @@ export default function Billing() {
   const load = useCallback(() => {
     const status = tab === 'open' ? 'open,partially_paid' : tab === 'history' ? 'paid,void' : '';
     api.get(`/bills?status=${status}`).then(setBills).catch(e => toast.error(e.message)).finally(() => setLoading(false));
-    api.get('/tables').then(setTables).catch(() => {});
+    api.get('/tables').then(setTables).catch(e => toast.error(e.message));
   }, [tab, toast]);
   useEffect(() => { load(); }, [load, events]);
 
@@ -403,7 +403,7 @@ function CashClosing({ onClose }) {
   const [data, setData] = useState(null);
   useEffect(() => {
     api.get(`/bills/cash-closing?date=${date}`).then(setData).catch(e => toast.error(e.message));
-  }, [date]);
+  }, [date, toast]);
   return (
     <Modal open onClose={onClose} title="Daily Cash Closing" size="md"
       footer={<><Button variant="outline" icon={Download} onClick={() => download(`/reports/export?type=payments&format=xlsx&period=custom&from=${date}&to=${date}`, `payments-${date}.xlsx`).catch(e => toast.error(e.message))}>Export Day (Excel)</Button>

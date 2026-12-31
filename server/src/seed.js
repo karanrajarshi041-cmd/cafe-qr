@@ -7,6 +7,7 @@
  * /uploads/menu/...). Upload those to Firebase Storage later if you want
  * them to survive an ephemeral filesystem — see README/Firebase guide.
  */
+require('./timezone');
 const crypto = require('crypto');
 const store = require('./store');
 const unique = require('./unique');

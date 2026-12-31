@@ -23,9 +23,9 @@ export default function Customers() {
 
   const load = useCallback(() => {
     api.get(`/customers?q=${encodeURIComponent(q)}`).then(setRows).catch(e => toast.error(e.message)).finally(() => setLoading(false));
-    api.get('/customers/stats').then(setStats).catch(() => {});
+    api.get('/customers/stats').then(setStats).catch(e => toast.error(e.message));
   }, [q, toast]);
-  useEffect(() => { const t = setTimeout(load, q ? 250 : 0); return () => clearTimeout(t); }, [load, events]);
+  useEffect(() => { const t = setTimeout(load, q ? 250 : 0); return () => clearTimeout(t); }, [load, events, q]);
 
   const remove = async (c) => {
     const ok = await confirm({
@@ -140,8 +140,8 @@ function CustomerDrawer({ customer, onClose, onChanged }) {
   const [data, setData] = useState(null);
   const [ptsOpen, setPtsOpen] = useState(false);
   const [pts, setPts] = useState('');
-  const load = () => api.get(`/customers/${customer.id}`).then(setData).catch(e => toast.error(e.message));
-  useEffect(() => { load(); }, []);
+  const load = useCallback(() => api.get(`/customers/${customer.id}`).then(setData).catch(e => toast.error(e.message)), [customer.id, toast]);
+  useEffect(() => { load(); }, [load]);
   const adjustPts = async () => {
     const v = Number(pts);
     if (!Number.isInteger(v) || v === 0) return toast.error('Enter a non-zero whole number');
@@ -203,7 +203,7 @@ function CustomerDrawer({ customer, onClose, onChanged }) {
 function FeedbackPanel() {
   const toast = useToast();
   const [data, setData] = useState(null);
-  useEffect(() => { api.get('/customers/feedback').then(setData).catch(e => toast.error(e.message)); }, []);
+  useEffect(() => { api.get('/customers/feedback').then(setData).catch(e => toast.error(e.message)); }, [toast]);
   if (!data) return <Spinner full />;
   const dist = [5, 4, 3, 2, 1].map(r => ({ r, n: data.reviews.filter(f => f.rating === r).length }));
   return (

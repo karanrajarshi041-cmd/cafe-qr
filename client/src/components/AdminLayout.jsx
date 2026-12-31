@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom';
+import { Outlet, NavLink, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard, UtensilsCrossed, LayoutList, QrCode, ChefHat, Receipt, Users,
   Package, UserRound, BarChart3, Bell, Settings as SettingsIcon, LogOut, Menu as MenuIcon,
@@ -42,8 +42,6 @@ export default function AdminLayout() {
   const { user, logout } = useAuth();
   const { theme, toggle } = useTheme();
   const { unread, sound, setSound } = useRealtime();
-  const toast = useToast();
-  const nav = useNavigate();
   const loc = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);

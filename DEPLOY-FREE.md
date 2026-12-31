@@ -197,6 +197,10 @@ seed) needs Node 22’s `--experimental-sqlite` flag — ignore it now.
 
 ## Security checklist
 
+- Set `SEED_ADMIN_PASSWORD` before the first seed. The demo password `admin123` is only for the public demo.
+- The sign-in buttons are hidden unless the client was built with `VITE_SHOW_DEMO_LOGINS=true` (the Render blueprint sets it for the live demo only; remove it for a real cafe).
+- `APP_TIMEZONE` is set to `Asia/Kolkata` by the blueprint so happy hour and reports use cafe time.
+
 - [ ] Key file **never** committed: `server/secrets/` is git-ignored — in Termux, `git status` in `~/cafe-qr` must show a clean tree (no `admin.json`).
 - [ ] Never screenshot/share the service-account JSON; if it was shared, rotate it in Firebase Console → Service accounts (generate new key, delete old, redeploy with new JSON).
 - [ ] Change demo passwords (`admin123`) before sharing the link beyond friends.

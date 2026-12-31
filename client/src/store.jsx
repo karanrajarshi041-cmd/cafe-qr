@@ -62,7 +62,7 @@ export function AuthProvider({ children }) {
     return d.user;
   };
   const logout = async () => {
-    try { await api.post('/auth/logout'); } catch {}
+    try { await api.post('/auth/logout'); } catch { /* sign out locally even if the server is unreachable */ }
     setToken(''); setUser(null); refreshSocketAuth();
     location.hash = '#/login';
   };
@@ -160,7 +160,7 @@ export function RealtimeProvider({ children }) {
     const onReset = (summary) => {
       bump();
       setUnread(0);
-      api.get('/notifications/count').then(d => setUnread(d.count)).catch(() => {});
+      api.get('/notifications/count').then(d => setUnread(d.count)).catch(e => console.warn('[background refresh failed]', e && e.message));
       if (!location.hash.startsWith('#/settings')) {
         toast.info(`Demo data was reset — ${summary?.orders ?? 'fresh'} orders regenerated`);
       }
@@ -182,7 +182,7 @@ export function RealtimeProvider({ children }) {
 
   useEffect(() => {
     if (!getToken()) return;
-    api.get('/notifications/count').then(d => setUnread(d.count)).catch(() => {});
+    api.get('/notifications/count').then(d => setUnread(d.count)).catch(e => console.warn('[background refresh failed]', e && e.message));
   }, []);
 
   return <RTCtx.Provider value={{ events, unread, setUnread, sound, setSound }}>{children}</RTCtx.Provider>;

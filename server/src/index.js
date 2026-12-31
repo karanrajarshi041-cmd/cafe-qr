@@ -3,6 +3,7 @@
  * Express + Socket.IO + Cloud Firestore + JWT auth.
  */
 require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
+require('./timezone');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
@@ -11,6 +12,7 @@ const cors = require('cors');
 const helmet = require('helmet');
 const { Server } = require('socket.io');
 const jwt = require('jsonwebtoken');
+const rateLimit = require('express-rate-limit');
 
 const store = require('./store');
 const { JWT_SECRET, optionalAuth, getCachedUser } = require('./auth');
@@ -21,16 +23,38 @@ const { probeFirestore } = require('./firebase');
 const PORT = Number(process.env.PORT) || 3001;
 const app = express();
 const server = http.createServer(app);
+// Cross-origin access is OFF unless CORS_ORIGIN lists the origins explicitly.
+// The SPA is served from the same origin as the API, so it needs no CORS.
+const ALLOWED_ORIGINS = String(process.env.CORS_ORIGIN || '').split(',').map((s) => s.trim()).filter(Boolean);
+const CORS_ORIGIN = ALLOWED_ORIGINS.length ? ALLOWED_ORIGINS : false;
 const io = new Server(server, {
-  cors: { origin: process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(',') : true, methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'] },
+  cors: { origin: CORS_ORIGIN, methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'] },
   maxHttpBufferSize: 1e6,
 });
 setIO(io);
 
 /* --------------------------------- Middleware --------------------------------- */
 app.set('trust proxy', 1);
-app.use(helmet({ contentSecurityPolicy: false, crossOriginResourcePolicy: false }));
-app.use(cors({ origin: process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(',') : true }));
+app.use(helmet({
+  crossOriginResourcePolicy: false,
+  contentSecurityPolicy: {
+    useDefaults: false,
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'"],
+      // Tailwind, Recharts and the motion helpers set inline style attributes.
+      styleSrc: ["'self'", "'unsafe-inline'"],
+      imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+      fontSrc: ["'self'", 'data:'],
+      connectSrc: ["'self'", 'ws:', 'wss:'],
+      workerSrc: ["'self'", 'blob:'],
+      objectSrc: ["'none'"],
+      baseUri: ["'self'"],
+      formAction: ["'self'"],
+    },
+  },
+}));
+app.use(cors({ origin: CORS_ORIGIN }));
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
 app.use(optionalAuth);
@@ -67,6 +91,15 @@ app.get('/api/health', async (req, res) => {
     },
   });
 });
+// Brute-force protection for staff sign-in (per client IP; trust proxy is on).
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: Number(process.env.LOGIN_RATE_LIMIT) || 20,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { error: 'Too many sign-in attempts. Wait a few minutes and try again.' },
+});
+app.use('/api/auth/login', loginLimiter);
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/menu', require('./routes/menu'));
 app.use('/api/public', require('./routes/public'));
@@ -99,7 +132,6 @@ if (hasClient) {
 
 /* --------------------------------- Errors ------------------------------------ */
 app.use((req, res) => res.status(404).json({ error: `Not found: ${req.method} ${req.path}` }));
-// eslint-disable-next-line no-unused-vars
 app.use((err, req, res, _next) => {
   if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'Invalid JSON in request body' });
   if (err.code === 'LIMIT_FILE_SIZE') return res.status(400).json({ error: 'File too large (max 5MB)' });
@@ -169,7 +201,12 @@ if (require.main === module) {
     console.log(`  → API:        http://localhost:${PORT}/api/health`);
     console.log(`  → Frontend:   ${hasClient ? `served from ${CLIENT_DIST}` : 'not built (run npm run build in client/)'}`);
     console.log(`  → Database:   Cloud Firestore (project: ${process.env.FIREBASE_PROJECT_ID || '(from service account)'})`);
-    console.log(`  → Default login: ${process.env.SEED_ADMIN_EMAIL || 'admin@aromacafe.com'} / ${process.env.SEED_ADMIN_PASSWORD || 'admin123'}\n`);
+    if (process.env.NODE_ENV !== 'production') {
+      console.log(`  → Default login: ${process.env.SEED_ADMIN_EMAIL || 'admin@aromacafe.com'} / ${process.env.SEED_ADMIN_PASSWORD || 'admin123'}\n`);
+    } else if (!process.env.SEED_ADMIN_PASSWORD) {
+      console.warn('[security] SEED_ADMIN_PASSWORD is not set. Seeded accounts use the public demo password "admin123". '
+        + 'Set SEED_ADMIN_PASSWORD before seeding a real cafe, then change it from the Staff page.');
+    }
 
     // Prove the database really works, instead of discovering it on the first
     // login attempt. A broken key / wrong project / exhausted quota would

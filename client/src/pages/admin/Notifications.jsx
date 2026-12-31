@@ -29,7 +29,7 @@ export default function Notifications() {
 
   const markRead = async (n) => {
     if (n.is_read) return;
-    try { const d = await api.patch(`/notifications/${n.id}/read`); setUnread(d.count); setRows(r => r.map(x => x.id === n.id ? { ...x, is_read: 1 } : x)); } catch {}
+    try { const d = await api.patch(`/notifications/${n.id}/read`); setUnread(d.count); setRows(r => r.map(x => x.id === n.id ? { ...x, is_read: 1 } : x)); } catch (e) { toast.error(e.message); }
   };
   const markAll = async () => {
     try { await api.post('/notifications/read-all'); setUnread(0); setRows(r => r.map(x => ({ ...x, is_read: 1 }))); toast.success('All notifications cleared'); } catch (e) { toast.error(e.message); }

@@ -7,7 +7,7 @@ import { api, download } from '../../api';
 import { useToast, useConfirm } from '../../store';
 import {
   Button, Card, Input, Field, Modal, Badge, EmptyState, Spinner, PageHeader,
-  Toggle, Textarea, cx, Select,
+  Toggle, Textarea, Select,
 } from '../../components/ui';
 import { PillTabs } from '../../components/motion';
 
@@ -48,7 +48,7 @@ export default function Settings() {
       {tab === 'offers' && <OffersTab s={s} save={save} busy={busy} />}
       {tab === 'qr' && <QrTab s={s} save={save} busy={busy} />}
       {tab === 'branches' && <BranchesTab />}
-      {tab === 'system' && <SystemTab s={s} />}
+      {tab === 'system' && <SystemTab />}
     </div>
   );
 }
@@ -276,14 +276,14 @@ function BranchModal({ branch, onClose, onSaved }) {
 }
 
 /* ------------------------------- System tab ------------------------------- */
-function SystemTab({ s }) {
+function SystemTab() {
   const toast = useToast();
   const confirm = useConfirm();
   const [info, setInfo] = useState(null);
   const [restoring, setRestoring] = useState(false);
   const [resetting, setResetting] = useState(false);
   const fileRef = useRef();
-  useEffect(() => { api.get('/system/info').then(setInfo).catch(() => {}); }, []);
+  useEffect(() => { api.get('/system/info').then(setInfo).catch(e => toast.error(e.message)); }, [toast]);
 
   const doBackup = () => download('/system/backup', `cafe-backup-${new Date().toISOString().slice(0, 10)}.json`).catch(e => toast.error(e.message));
 

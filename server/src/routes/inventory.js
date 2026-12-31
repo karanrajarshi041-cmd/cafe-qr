@@ -203,7 +203,7 @@ router.get('/low-stock', requireAuth, ah(async (_req, res) => {
     .filter((i) => Number(i.quantity) <= Number(i.min_quantity))
     .sort((a, b) => Number(a.quantity) - Number(b.quantity))
     .map((i) => {
-      const { is_low, ...rest } = withSupplier(i, supMap);
+      const { is_low: _isLow, ...rest } = withSupplier(i, supMap);
       return rest;
     });
   res.json(rows);

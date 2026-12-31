@@ -61,6 +61,13 @@ function serializeDish(d, { happyHourPercent = 0, categoryName = null } = {}) {
   };
 }
 
+/** GET /api/public/branding — non-sensitive cafe identity for the SPA shell (page title). */
+router.get('/branding', ah(async (_req, res) => {
+  const settings = await getSettings();
+  res.set('Cache-Control', 'public, max-age=300');
+  res.json({ cafe_name: settings.cafe_name || 'Cafe', tagline: settings.tagline || '' });
+}));
+
 /** GET /api/public/menu/:token — full digital menu payload for a table. */
 router.get('/menu/:token', ah(async (req, res) => {
   const table = await resolveTable(req.params.token);

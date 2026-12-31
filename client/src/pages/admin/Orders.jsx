@@ -4,8 +4,7 @@ import {
   ArrowRight, Ban, History, Volume2, VolumeX, StickyNote,
 } from 'lucide-react';
 import { api, inr, fmtTime, timeAgo, ts } from '../../api';
-import { useToast, useConfirm, useAuth, useRealtime } from '../../store';
-import { getSocket, beep } from '../../socket';
+import { useToast, useRealtime } from '../../store';
 import {
   Button, Card, Badge, StatusBadge, VegMark, EmptyState, Spinner, Modal,
   Field, Input, Textarea, Select, PageHeader, SearchInput, cx, Drawer, AVAILABILITY,
@@ -29,8 +28,6 @@ const NEXT_ACTION = {
 
 export default function Orders() {
   const toast = useToast();
-  const confirm = useConfirm();
-  const { user } = useAuth();
   const { events, sound, setSound } = useRealtime();
   const [orders, setOrders] = useState([]);
   const [history, setHistory] = useState(false);
@@ -54,8 +51,8 @@ export default function Orders() {
     api.get(`/orders?${params}`).then(setOrders).catch(e => toast.error(e.message)).finally(() => setLoading(false));
   }, [history, q, typeFilter, toast]);
 
-  useEffect(() => { const t = setTimeout(load, q ? 250 : 0); return () => clearTimeout(t); }, [load, events]);
-  useEffect(() => { api.get('/staff/waiters/list').then(setWaiters).catch(() => {}); }, []);
+  useEffect(() => { const t = setTimeout(load, q ? 250 : 0); return () => clearTimeout(t); }, [load, events, q]);
+  useEffect(() => { api.get('/staff/waiters/list').then(setWaiters).catch(e => toast.error(e.message)); }, [toast]);
   useEffect(() => { const i = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(i); }, []);
 
   const grouped = useMemo(() => {
@@ -189,13 +186,13 @@ export default function Orders() {
   );
 }
 
-function minsSince(created) {
-  return Math.max(0, Math.floor((Date.now() - ts(created).getTime()) / 60000));
+function minsSince(created, now) {
+  return Math.max(0, Math.floor((now - ts(created).getTime()) / 60000));
 }
 
 function OrderCard({ o, now, onAdvance, onCancel, onAssign, onDetail }) {
   const act = NEXT_ACTION[o.status];
-  const mins = minsSince(o.created_at);
+  const mins = minsSince(o.created_at, now);
   const late = mins > (o.items_summary?.length > 3 ? 40 : 25);
   return (
     <Card className={cx('p-3.5 border-t-[3px] animate-fade-in', late ? 'border-t-red-500' : 'border-t-cafe-300 dark:border-t-cafe-700')}>
@@ -266,8 +263,8 @@ function OrderDetail({ order, onClose, onChanged }) {
   const [waiters, setWaiters] = useState([]);
   useEffect(() => {
     api.get(`/orders/${order.id}`).then(setFull).catch(e => toast.error(e.message));
-    api.get('/staff/waiters/list').then(setWaiters).catch(() => {});
-  }, [order.id]);
+    api.get('/staff/waiters/list').then(setWaiters).catch(e => toast.error(e.message));
+  }, [order.id, toast]);
   const o = full || order;
   const act = NEXT_ACTION[o.status];
   const changeStatus = async (status, reason) => {

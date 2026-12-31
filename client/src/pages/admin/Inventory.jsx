@@ -126,7 +126,7 @@ function IngredientModal({ item, onClose, onSaved }) {
     supplier_id: item.supplier_id || '',
   });
   const [busy, setBusy] = useState(false);
-  useEffect(() => { api.get('/inventory/suppliers').then(setSuppliers).catch(() => {}); }, []);
+  useEffect(() => { api.get('/inventory/suppliers').then(setSuppliers).catch(e => toast.error(e.message)); }, [toast]);
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
 
   const save = async () => {
@@ -251,7 +251,7 @@ function PurchaseModal({ onClose, onSaved }) {
   const [sups, setSups] = useState([]);
   const [form, setForm] = useState({ ingredient_id: '', supplier_id: '', quantity: '', unit_cost: '', notes: '' });
   const [busy, setBusy] = useState(false);
-  useEffect(() => { api.get('/inventory').then(setIngs).catch(() => {}); api.get('/inventory/suppliers').then(setSups).catch(() => {}); }, []);
+  useEffect(() => { api.get('/inventory').then(setIngs).catch(e => toast.error(e.message)); api.get('/inventory/suppliers').then(setSups).catch(e => toast.error(e.message)); }, [toast]);
   const chosen = ings.find(i => i.id === Number(form.ingredient_id));
   const total = (Number(form.quantity) || 0) * (Number(form.unit_cost) || 0);
   const save = async () => {

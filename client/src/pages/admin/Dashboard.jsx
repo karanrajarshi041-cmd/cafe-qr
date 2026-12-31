@@ -10,8 +10,6 @@ import { Card, Stat, EmptyState, Badge, StatusBadge, VegMark, PageHeader, Skelet
 import { SkeletonHandoff } from '../../components/motion';
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
 
-const toneMap = { cafe: 'cafe', green: 'green', gold: 'gold', blue: 'blue', red: 'red', purple: 'purple' };
-
 export default function Dashboard() {
   const { events } = useRealtime();
   const [data, setData] = useState(null);

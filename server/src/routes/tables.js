@@ -325,7 +325,7 @@ router.get('/:id/qr.pdf', requireAuth, requireRole(...MANAGER), ah(async (req, r
   const cx = 297;
   let topY = 60;
   if (logoBuffer) {
-    try { doc.image(logoBuffer, cx - 35, topY, { width: 70 }); topY += 85; } catch (_) {}
+    try { doc.image(logoBuffer, cx - 35, topY, { width: 70 }); topY += 85; } catch (_) { /* logo is optional decoration */ }
   }
   doc.fillColor(settings.primary_color || '#3b2314').fontSize(26).font('Helvetica-Bold')
     .text(settings.cafe_name, 40, topY, { align: 'center', width: 515 });

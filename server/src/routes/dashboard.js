@@ -12,7 +12,7 @@
 const express = require('express');
 const store = require('../store');
 const { requireAuth } = require('../auth');
-const { unreadCount, getSettings, money } = require('../util');
+const { unreadCount, getSettings, money, happyHourActive } = require('../util');
 
 const router = express.Router();
 const ah = store.ah;
@@ -169,7 +169,7 @@ router.get('/', requireAuth, ah(async (_req, res) => {
     settings: {
       cafe_name: settings.cafe_name,
       gst_percent: settings.gst_percent,
-      happy_hour_active: false,
+      happy_hour_active: happyHourActive(settings),
     },
   });
 }));
