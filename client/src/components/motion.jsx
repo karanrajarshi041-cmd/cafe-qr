@@ -49,7 +49,7 @@ export function ExpandableSearch({ value = '', onChange, placeholder = 'Searchâ€
         tabIndex={open ? undefined : 0}
         onKeyDown={(e) => { if (!open && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setOpen(true); } }}
       >
-        <Search size={16} className={cx('shrink-0 text-cafe-400 transition-all', open ? 'ml-3' : 'ml-0')} />
+        <Search size={16} className={cx('shrink-0 text-cafe-400 transition-all', open ? 'ml-4' : 'ml-0')} />
         {open && (
           <>
             <input
@@ -60,7 +60,7 @@ export function ExpandableSearch({ value = '', onChange, placeholder = 'Searchâ€
               onKeyDown={(e) => { if (e.key === 'Escape') { onChange?.(''); setOpen(false); inputRef.current?.blur(); } }}
               placeholder={placeholder}
               aria-label={placeholder}
-              className="flex-1 min-w-0 px-2.5 py-2.5 text-sm bg-transparent outline-none placeholder:text-cafe-400 animate-fade-in"
+              className="flex-1 min-w-0 px-2 py-2 text-body bg-transparent outline-none placeholder:text-cafe-400 animate-fade-in"
             />
             <button
               type="button"
@@ -125,7 +125,7 @@ export function SkeletonHandoff({ loading, skeleton, children, minMs = 450 }) {
 
 export function SkeletonCard({ className }) {
   return (
-    <div className={cx('rounded-2xl border border-cafe-100 dark:border-cafe-900 bg-white dark:bg-cafe-950 p-4 space-y-3 overflow-hidden', className)}>
+    <div className={cx('rounded-2xl border border-cafe-100 dark:border-cafe-900 bg-white dark:bg-cafe-950 p-4 space-y-4 overflow-hidden', className)}>
       <div className="skeleton-shimmer h-4 w-2/3 rounded-md" />
       <div className="skeleton-shimmer h-24 w-full rounded-xl" />
       <div className="skeleton-shimmer h-3 w-1/2 rounded-md" />
@@ -135,11 +135,11 @@ export function SkeletonCard({ className }) {
 
 export function DishSkeletonGrid({ count = 6 }) {
   return (
-    <div className="grid sm:grid-cols-2 gap-3.5">
+    <div className="grid sm:grid-cols-2 gap-4">
       {Array.from({ length: count }).map((_, i) => (
         <div key={i} className="rounded-2xl overflow-hidden border border-cafe-100 bg-white dark:bg-cafe-950">
           <div className="skeleton-shimmer h-36 w-full" />
-          <div className="p-3.5 space-y-2">
+          <div className="p-4 space-y-2">
             <div className="skeleton-shimmer h-4 w-3/4 rounded-md" />
             <div className="skeleton-shimmer h-3 w-full rounded-md" />
             <div className="skeleton-shimmer h-3 w-1/2 rounded-md" />
@@ -176,10 +176,10 @@ export function PillTabs({ tabs, active, onChange, className }) {
   }, [measure, tabs]);
 
   return (
-    <div ref={containerRef} className={cx('relative flex gap-1 p-1 rounded-2xl bg-cafe-100/80 dark:bg-cafe-900/70 overflow-x-auto btn-scroll', className)}>
+    <div ref={containerRef} className={cx('relative flex gap-2 p-2 rounded-2xl bg-cafe-100/80 dark:bg-cafe-900/70 overflow-x-auto btn-scroll', className)}>
       <span
         aria-hidden
-        className={cx('absolute top-1 bottom-1 rounded-xl bg-cafe-950 dark:bg-gold shadow transition-all duration-300 ease-[cubic-bezier(.34,1.4,.64,1)]', !pill.visible && 'opacity-0')}
+        className={cx('absolute top-2 bottom-2 rounded-xl bg-cafe-950 dark:bg-gold shadow transition-all duration-300 ease-[cubic-bezier(.34,1.4,.64,1)]', !pill.visible && 'opacity-0')}
         style={{ left: pill.left, width: pill.width }}
       />
       {tabs.map((t) => {
@@ -191,14 +191,14 @@ export function PillTabs({ tabs, active, onChange, className }) {
             ref={(el) => { if (el) refs.current[t.id] = el; }}
             onClick={() => onChange(t.id)}
             className={cx(
-              'relative z-10 px-4 py-2 rounded-xl text-sm font-semibold whitespace-nowrap transition-colors duration-200 flex items-center gap-1.5 shrink-0',
+              'relative z-10 px-4 py-2 rounded-xl text-body font-semibold whitespace-nowrap transition-colors duration-200 flex items-center gap-2 shrink-0',
               isActive ? 'text-white dark:text-cafe-950' : 'text-cafe-600 dark:text-cafe-300 hover:text-cafe-900 dark:hover:text-white'
             )}
           >
             {t.icon && <t.icon size={15} />}
             {t.label}
             {t.count != null && (
-              <span className={cx('text-[10px] px-1.5 py-0.5 rounded-full font-bold', isActive ? 'bg-white/20 dark:bg-cafe-950/15' : 'bg-cafe-200/70 dark:bg-cafe-800')}>
+              <span className={cx('text-caption px-2 py-1 rounded-full font-bold', isActive ? 'bg-white/20 dark:bg-cafe-950/15' : 'bg-cafe-200/70 dark:bg-cafe-800')}>
                 {t.count}
               </span>
             )}
@@ -225,13 +225,13 @@ export function SquashToggle({ checked, onChange, label, disabled }) {
     squashTimer.current = setTimeout(() => setSquash(false), 280);
   };
   return (
-    <button type="button" disabled={disabled} onClick={toggle} className="flex items-center gap-2.5 group" aria-pressed={checked}>
+    <button type="button" disabled={disabled} onClick={toggle} className="flex items-center gap-2 group" aria-pressed={checked}>
       <span className={cx('relative inline-flex h-6 w-11 flex-shrink-0 rounded-full transition-colors duration-300', checked ? 'bg-emerald-500' : 'bg-cafe-300 dark:bg-cafe-700', disabled && 'opacity-50')}>
         <span className={cx('inline-block h-5 w-5 transform transition-transform duration-300 ease-[cubic-bezier(.34,1.56,.64,1)] mt-0.5', checked ? 'translate-x-[22px]' : 'translate-x-[2px]')}>
           <span className={cx('block h-full w-full rounded-full bg-white shadow', squash && 'animate-toggle-squash')} />
         </span>
       </span>
-      {label && <span className="text-sm text-cafe-800 dark:text-cafe-200">{label}</span>}
+      {label && <span className="text-body text-cafe-800 dark:text-cafe-200">{label}</span>}
     </button>
   );
 }
@@ -301,7 +301,7 @@ export function OriginMenu({ trigger, children, align = 'right', className }) {
       {open && pos && (
         <div
           ref={menuRef}
-          className={cx('fixed z-[90] min-w-[200px] max-w-[calc(100vw-1rem)] rounded-2xl border border-cafe-100 dark:border-cafe-800 bg-white dark:bg-cafe-950 shadow-pop p-1.5 animate-origin-menu origin-center', className)}
+          className={cx('fixed z-[90] min-w-[200px] max-w-[calc(100vw-1rem)] rounded-2xl border border-cafe-100 dark:border-cafe-800 bg-white/85 dark:bg-cafe-950/80 backdrop-blur-2xl shadow-glass-3 p-2 animate-origin-menu origin-center', className)}
           style={{ ...pos, transformOrigin: origin }}
           role="menu"
         >
@@ -504,7 +504,7 @@ export function HoldButton({ onConfirm, duration = 1100, children, className, va
       onKeyDown={begin}
       onKeyUp={cancel}
       onContextMenu={(e) => e.preventDefault()}
-      className={cx('relative overflow-hidden inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold select-none touch-none active:scale-[0.98] transition disabled:opacity-60 disabled:pointer-events-none', base, className)}
+      className={cx('relative overflow-hidden inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-body font-semibold select-none touch-none active:scale-[0.98] transition disabled:opacity-60 disabled:pointer-events-none', base, className)}
       aria-label="Press and hold to confirm"
       aria-pressed={holding}
     >
@@ -536,7 +536,7 @@ export function LiquidHeart({ active, onToggle, size = 22, className }) {
       onClick={toggle}
       aria-pressed={active}
       aria-label={active ? 'Remove from favourites' : 'Add to favourites'}
-      className={cx('relative inline-flex items-center justify-center rounded-full p-1.5 transition hover:bg-white/80 active:scale-90', className)}
+      className={cx('relative inline-flex items-center justify-center rounded-full p-2 transition hover:bg-white/80 active:scale-90', className)}
     >
       {/* burst particles */}
       {burst > 0 && (

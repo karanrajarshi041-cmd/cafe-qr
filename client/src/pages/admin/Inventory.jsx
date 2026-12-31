@@ -57,7 +57,7 @@ export default function Inventory() {
 
       {tab === 'stock' && (
         <>
-          <Card className="p-3.5 mb-4 flex flex-wrap gap-2.5 items-center">
+          <Card className="p-4 mb-4 flex flex-wrap gap-2 items-center">
             <SearchInput value={q} onChange={setQ} placeholder="Search ingredients…" className="w-full sm:w-64" />
             <Toggle checked={lowOnly} onChange={setLowOnly} label="Low stock only" />
             {lowCount > 0 && <Badge color="red"><AlertTriangle size={10} />{lowCount} below minimum</Badge>}
@@ -68,32 +68,32 @@ export default function Inventory() {
           ) : (
             <Card className="overflow-hidden">
               <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead className="bg-cafe-50 dark:bg-cafe-900/60 text-xs uppercase text-cafe-500 text-left">
-                    <tr><th className="p-3">Ingredient</th><th>Stock</th><th>Min</th><th>Value</th><th className="hidden md:table-cell">Supplier</th><th className="text-right pr-3">Actions</th></tr>
+                <table className="w-full text-body">
+                  <thead className="bg-cafe-50 dark:bg-cafe-900/60 text-caption uppercase text-cafe-500 text-left">
+                    <tr><th className="p-4">Ingredient</th><th>Stock</th><th>Min</th><th>Value</th><th className="hidden md:table-cell">Supplier</th><th className="text-right pr-4">Actions</th></tr>
                   </thead>
                   <tbody>
                     {rows.map(i => (
                       <tr key={i.id} className={cx('border-t border-cafe-100 dark:border-cafe-900', i.is_low && 'bg-red-50/70 dark:bg-red-900/10')}>
-                        <td className="p-3">
-                          <p className="font-medium flex items-center gap-1.5">
+                        <td className="p-4">
+                          <p className="font-medium flex items-center gap-2">
                             {i.is_low && <AlertTriangle size={13} className="text-red-500" />}{i.name}
                           </p>
-                          <p className="text-[11px] text-cafe-500">@ {inr(i.cost_per_unit)}/{i.unit}</p>
+                          <p className="text-caption text-cafe-500">@ {inr(i.cost_per_unit)}/{i.unit}</p>
                         </td>
                         <td className={cx('font-bold', i.is_low ? 'text-red-600' : 'text-emerald-700 dark:text-emerald-400')}>
                           {i.quantity} {i.unit}
-                          <div className="h-1.5 w-20 rounded-full bg-cafe-100 dark:bg-cafe-900 mt-1 overflow-hidden">
+                          <div className="h-1.5 w-20 rounded-full bg-cafe-100 dark:bg-cafe-900 mt-2 overflow-hidden">
                             <div className={cx('h-full rounded-full', i.is_low ? 'bg-red-500' : 'bg-emerald-500')} style={{ width: `${Math.min(100, (i.quantity / Math.max(i.min_quantity * 3, 1)) * 100)}%` }} />
                           </div>
                         </td>
-                        <td className="text-xs text-cafe-500">{i.min_quantity} {i.unit}</td>
-                        <td className="text-xs font-medium">{inr(i.quantity * i.cost_per_unit)}</td>
-                        <td className="text-xs text-cafe-500 hidden md:table-cell">{i.supplier_name || '—'}</td>
-                        <td className="text-right pr-3 whitespace-nowrap">
-                          <Button size="sm" variant="outline" onClick={() => setAdjusting(i)} className="!py-1 !px-2 !text-[11px]">Adjust</Button>
-                          <button onClick={() => setEditing(i)} className="p-1.5 rounded-lg hover:bg-cafe-100 dark:hover:bg-cafe-900 text-cafe-600 ml-1"><Pencil size={14} /></button>
-                          <button onClick={() => remove(i)} className="p-1.5 rounded-lg hover:bg-red-50 text-cafe-500 hover:text-red-600"><Trash2 size={14} /></button>
+                        <td className="text-caption text-cafe-500">{i.min_quantity} {i.unit}</td>
+                        <td className="text-caption font-medium">{inr(i.quantity * i.cost_per_unit)}</td>
+                        <td className="text-caption text-cafe-500 hidden md:table-cell">{i.supplier_name || '—'}</td>
+                        <td className="text-right pr-4 whitespace-nowrap">
+                          <Button size="sm" variant="outline" onClick={() => setAdjusting(i)} className="!py-2 !px-2 !text-caption">Adjust</Button>
+                          <button onClick={() => setEditing(i)} className="p-2 rounded-lg hover:bg-cafe-100 dark:hover:bg-cafe-900 text-cafe-600 ml-2"><Pencil size={14} /></button>
+                          <button onClick={() => remove(i)} className="p-2 rounded-lg hover:bg-red-50 text-cafe-500 hover:text-red-600"><Trash2 size={14} /></button>
                         </td>
                       </tr>
                     ))}
@@ -144,9 +144,9 @@ function IngredientModal({ item, onClose, onSaved }) {
   return (
     <Modal open onClose={onClose} title={isNew ? 'Add Ingredient' : `Edit: ${item.name}`} size="sm"
       footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={busy} onClick={save}>Save</Button></>}>
-      <div className="space-y-3">
+      <div className="space-y-4">
         <Field label="Name" required><Input value={form.name} onChange={e => set('name', e.target.value)} placeholder="e.g. Paneer" autoFocus /></Field>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 gap-4">
           <Field label="Unit">
             <Select value={form.unit} onChange={e => set('unit', e.target.value)}>
               {['kg', 'g', 'l', 'ml', 'pcs', 'pack'].map(u => <option key={u}>{u}</option>)}
@@ -164,7 +164,7 @@ function IngredientModal({ item, onClose, onSaved }) {
             {suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
           </Select>
         </Field>
-        {!isNew && <p className="text-xs text-cafe-500">To change quantity, use <b>Adjust</b> (logged with a reason) or record a purchase.</p>}
+        {!isNew && <p className="text-caption text-cafe-500">To change quantity, use <b>Adjust</b> (logged with a reason) or record a purchase.</p>}
       </div>
     </Modal>
   );
@@ -191,8 +191,8 @@ function AdjustModal({ item, onClose, onSaved }) {
   return (
     <Modal open onClose={onClose} title={`Adjust · ${item.name}`} size="sm"
       footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={busy} disabled={!change || !reason.trim()} onClick={save}>Apply Adjustment</Button></>}>
-      <p className="text-sm text-cafe-500 mb-3">Current: <b>{item.quantity} {item.unit}</b> → after: <b className={after <= item.min_quantity ? 'text-red-600' : 'text-emerald-600'}>{after} {item.unit}</b></p>
-      <div className="space-y-3">
+      <p className="text-body text-cafe-500 mb-4">Current: <b>{item.quantity} {item.unit}</b> → after: <b className={after <= item.min_quantity ? 'text-red-600' : 'text-emerald-600'}>{after} {item.unit}</b></p>
+      <div className="space-y-4">
         <Field label="Change" required hint="Use negative for stock out / waste">
           <Input type="number" step="0.001" value={change} onChange={e => setChange(e.target.value)} placeholder="e.g. -2.5 or +10" />
         </Field>
@@ -218,22 +218,22 @@ function PurchasesPanel() {
   if (!rows) return <Spinner full />;
   return (
     <div>
-      <div className="flex justify-end mb-3"><Button icon={PackagePlus} onClick={() => setOpen(true)}>Record Purchase</Button></div>
+      <div className="flex justify-end mb-4"><Button icon={PackagePlus} onClick={() => setOpen(true)}>Record Purchase</Button></div>
       {!rows.length ? <EmptyState icon={ShoppingCart} title="No purchases recorded" /> : (
         <Card className="overflow-hidden">
-          <table className="w-full text-sm">
-            <thead className="bg-cafe-50 dark:bg-cafe-900/60 text-xs uppercase text-cafe-500 text-left">
-              <tr><th className="p-3">Date</th><th>Ingredient</th><th>Qty</th><th>Unit cost</th><th>Total</th><th className="hidden md:table-cell">Supplier</th></tr>
+          <table className="w-full text-body">
+            <thead className="bg-cafe-50 dark:bg-cafe-900/60 text-caption uppercase text-cafe-500 text-left">
+              <tr><th className="p-4">Date</th><th>Ingredient</th><th>Qty</th><th>Unit cost</th><th>Total</th><th className="hidden md:table-cell">Supplier</th></tr>
             </thead>
             <tbody>
               {rows.map(p => (
                 <tr key={p.id} className="border-t border-cafe-100 dark:border-cafe-900">
-                  <td className="p-3 text-xs text-cafe-500">{timeAgo(p.purchased_at)}</td>
+                  <td className="p-4 text-caption text-cafe-500">{timeAgo(p.purchased_at)}</td>
                   <td className="font-medium">{p.ingredient_name}</td>
                   <td>{p.quantity} {p.unit}</td>
                   <td>{inr(p.unit_cost)}</td>
                   <td className="font-bold">{inr(p.total)}</td>
-                  <td className="text-xs text-cafe-500 hidden md:table-cell">{p.supplier_name || '—'}</td>
+                  <td className="text-caption text-cafe-500 hidden md:table-cell">{p.supplier_name || '—'}</td>
                 </tr>
               ))}
             </tbody>
@@ -264,14 +264,14 @@ function PurchaseModal({ onClose, onSaved }) {
   return (
     <Modal open onClose={onClose} title="Record Purchase" size="sm"
       footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={busy} onClick={save}>Save Purchase</Button></>}>
-      <div className="space-y-3">
+      <div className="space-y-4">
         <Field label="Ingredient" required>
           <Select value={form.ingredient_id} onChange={e => setForm(f => ({ ...f, ingredient_id: e.target.value, supplier_id: e.target.value ? (ings.find(i => i.id === Number(e.target.value))?.supplier_id || '') : '' }))}>
             <option value="">Select…</option>
             {ings.map(i => <option key={i.id} value={i.id}>{i.name} ({i.unit}) — has {i.quantity}</option>)}
           </Select>
         </Field>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 gap-4">
           <Field label={`Quantity ${chosen ? `(${chosen.unit})` : ''}`} required><Input type="number" step="0.001" min="0" value={form.quantity} onChange={e => setForm(f => ({ ...f, quantity: e.target.value }))} /></Field>
           <Field label="Unit cost (₹)" required><Input type="number" step="0.01" min="0" value={form.unit_cost} onChange={e => setForm(f => ({ ...f, unit_cost: e.target.value }))} /></Field>
         </div>
@@ -282,7 +282,7 @@ function PurchaseModal({ onClose, onSaved }) {
           </Select>
         </Field>
         <Field label="Notes"><Input value={form.notes} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))} placeholder="Invoice #, quality notes…" /></Field>
-        <p className="text-sm bg-cafe-50 dark:bg-cafe-900/60 p-3 rounded-xl flex justify-between"><span className="text-cafe-500">Total cost</span><b>{inr(total)}</b></p>
+        <p className="text-body bg-cafe-50 dark:bg-cafe-900/60 p-4 rounded-xl flex justify-between"><span className="text-cafe-500">Total cost</span><b>{inr(total)}</b></p>
       </div>
     </Modal>
   );
@@ -299,20 +299,20 @@ function MovementsPanel() {
   const tone = { purchase: 'green', usage: 'amber', adjustment: 'blue', waste: 'red', initial: 'gray' };
   return (
     <div>
-      <Select value={type} onChange={e => setType(e.target.value)} className="w-auto mb-3">
+      <Select value={type} onChange={e => setType(e.target.value)} className="w-auto mb-4">
         <option value="">All movements</option>
         {['purchase', 'usage', 'adjustment', 'waste', 'initial'].map(t => <option key={t} value={t}>{t}</option>)}
       </Select>
       {!rows ? <Spinner full /> : !rows.length ? <EmptyState icon={History} title="No movements" /> : (
         <Card className="divide-y divide-cafe-100 dark:divide-cafe-900 max-h-[65vh] overflow-y-auto">
           {rows.map(m => (
-            <div key={m.id} className="p-3 flex items-center gap-3 text-sm">
+            <div key={m.id} className="p-4 flex items-center gap-4 text-body">
               <Badge color={tone[m.type] || 'gray'}>{m.type}</Badge>
               <div className="flex-1 min-w-0">
                 <p className="font-medium truncate">{m.ingredient_name} <span className={cx('font-bold', m.change >= 0 ? 'text-emerald-600' : 'text-red-500')}>{m.change >= 0 ? '+' : ''}{m.change}</span></p>
-                <p className="text-xs text-cafe-500 truncate">{m.note}{m.reference ? ` · ${m.reference}` : ''}</p>
+                <p className="text-caption text-cafe-500 truncate">{m.note}{m.reference ? ` · ${m.reference}` : ''}</p>
               </div>
-              <span className="text-[11px] text-cafe-400 shrink-0">{timeAgo(m.created_at)}</span>
+              <span className="text-caption text-cafe-400 shrink-0">{timeAgo(m.created_at)}</span>
             </div>
           ))}
         </Card>
@@ -338,23 +338,23 @@ function SuppliersPanel() {
   if (!rows) return <Spinner full />;
   return (
     <div>
-      <div className="flex justify-end mb-3"><Button icon={Plus} onClick={() => setOpen(true)}>Add Supplier</Button></div>
+      <div className="flex justify-end mb-4"><Button icon={Plus} onClick={() => setOpen(true)}>Add Supplier</Button></div>
       {!rows.length ? <EmptyState icon={Truck} title="No suppliers" /> : (
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {rows.map(s => (
             <Card key={s.id} className="p-4">
               <div className="flex justify-between items-start">
                 <div>
-                  <p className="font-bold flex items-center gap-1.5"><Warehouse size={15} className="text-gold" />{s.name}</p>
-                  <p className="text-xs text-cafe-500 mt-0.5">{s.phone || '—'}</p>
-                  <p className="text-xs text-cafe-500">{s.email || ''}</p>
+                  <p className="font-bold flex items-center gap-2"><Warehouse size={15} className="text-gold" />{s.name}</p>
+                  <p className="text-caption text-secondary mt-2">{s.phone || '—'}</p>
+                  <p className="text-caption text-cafe-500">{s.email || ''}</p>
                 </div>
                 <div className="flex">
-                  <button onClick={() => setEditing(s)} className="p-1.5 rounded-lg hover:bg-cafe-100 dark:hover:bg-cafe-900 text-cafe-600"><Pencil size={14} /></button>
-                  <button onClick={() => remove(s)} className="p-1.5 rounded-lg hover:bg-red-50 text-cafe-500 hover:text-red-600"><Trash2 size={14} /></button>
+                  <button onClick={() => setEditing(s)} className="p-2 rounded-lg hover:bg-cafe-100 dark:hover:bg-cafe-900 text-cafe-600"><Pencil size={14} /></button>
+                  <button onClick={() => remove(s)} className="p-2 rounded-lg hover:bg-red-50 text-cafe-500 hover:text-red-600"><Trash2 size={14} /></button>
                 </div>
               </div>
-              <p className="text-xs mt-2 pt-2 border-t border-cafe-100 dark:border-cafe-900 text-cafe-500">{s.ingredient_count} ingredient(s) linked</p>
+              <p className="text-caption mt-2 pt-2 border-t border-cafe-100 dark:border-cafe-900 text-cafe-500">{s.ingredient_count} ingredient(s) linked</p>
             </Card>
           ))}
         </div>
@@ -379,7 +379,7 @@ function SupplierModal({ supplier, onClose, onSaved }) {
   return (
     <Modal open onClose={onClose} title={isNew ? 'Add Supplier' : `Edit ${supplier.name}`} size="sm"
       footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={busy} onClick={save}>Save</Button></>}>
-      <div className="space-y-3">
+      <div className="space-y-4">
         <Field label="Name" required><Input value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} autoFocus /></Field>
         <Field label="Phone"><Input value={form.phone} onChange={e => setForm(f => ({ ...f, phone: e.target.value }))} /></Field>
         <Field label="Email"><Input value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} /></Field>

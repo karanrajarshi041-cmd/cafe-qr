@@ -120,10 +120,10 @@ export default function TablesPage() {
                   <div className="p-4">
                     <div className="flex items-start justify-between">
                       <div>
-                        <p className="font-display text-xl font-bold">Table {t.table_number}</p>
-                        <p className="text-xs text-cafe-500 flex items-center gap-1 mt-0.5">
+                        <p className="font-display text-title font-bold">Table {t.table_number}</p>
+                        <p className="text-caption text-cafe-500 flex items-center gap-2 mt-0.5">
                           <Users size={11} />{t.seats} seats · <MapPin size={11} />{t.area}
-                          {!t.is_active && <Badge color="red" className="ml-1">inactive</Badge>}
+                          {!t.is_active && <Badge color="red" className="ml-2">inactive</Badge>}
                         </p>
                       </div>
                       <Badge color={t.status === 'available' ? 'green' : t.status === 'occupied' ? 'amber' : 'blue'}>
@@ -132,19 +132,19 @@ export default function TablesPage() {
                     </div>
 
                     {t.open_orders?.length > 0 && (
-                      <div className="mt-3 p-2.5 rounded-xl bg-cafe-50 dark:bg-cafe-900/60 space-y-1">
+                      <div className="mt-4 p-2 rounded-xl bg-cafe-50 dark:bg-cafe-900/60 space-y-2">
                         {t.open_orders.map(o => (
-                          <p key={o.id} className="text-xs flex justify-between gap-2">
+                          <p key={o.id} className="text-caption flex justify-between gap-2">
                             <span className="truncate">{o.order_number} · {o.items} items</span>
                             <span className="font-bold">{inr(o.total)}</span>
                           </p>
                         ))}
-                        {t.open_bill && <p className="text-xs font-bold text-amber-700 dark:text-amber-400 pt-1 border-t border-cafe-200 dark:border-cafe-800 flex justify-between">
+                        {t.open_bill && <p className="text-caption font-bold text-amber-700 dark:text-amber-400 pt-2 border-t border-cafe-200 dark:border-cafe-800 flex justify-between">
                           <span>Bill {t.open_bill.bill_number}</span><span>due {inr(t.open_bill.due)}</span></p>}
                       </div>
                     )}
 
-                    <div className="flex items-center gap-1.5 mt-3.5 flex-wrap">
+                    <div className="flex items-center gap-2 mt-4 flex-wrap">
                       <Button size="sm" variant="gold" icon={QrCode} onClick={() => setQrFor(t)}>QR Code</Button>
                       <Button size="sm" variant="outline" icon={Receipt} onClick={() => setOrdersFor(t)}>Orders</Button>
                       <button onClick={() => setEditing(t)} className="p-2 rounded-lg hover:bg-cafe-100 dark:hover:bg-cafe-900 text-cafe-500" title="Edit"><Pencil size={15} /></button>
@@ -203,7 +203,7 @@ function TableModal({ table, onClose, onSaved }) {
         <Field label="Table number" required hint="Shown on the QR poster, e.g. T1, 12, Patio-3">
           <Input value={form.table_number} onChange={e => set('table_number', e.target.value)} placeholder="T1" maxLength={20} autoFocus />
         </Field>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 gap-4">
           <Field label="Seats"><Input type="number" min="1" max="30" value={form.seats} onChange={e => set('seats', e.target.value)} /></Field>
           <Field label="Area">
             <Select value={form.area} onChange={e => set('area', e.target.value)}>
@@ -220,7 +220,7 @@ function TableModal({ table, onClose, onSaved }) {
           </Field>
         )}
         <Toggle checked={form.is_active} onChange={v => set('is_active', v)} label="Active (QR code works)" />
-        {isNew && <p className="text-xs text-cafe-500 bg-cafe-50 dark:bg-cafe-900/60 p-3 rounded-xl">
+        {isNew && <p className="text-caption text-cafe-500 bg-cafe-50 dark:bg-cafe-900/60 p-4 rounded-xl">
           A unique secret QR token is generated automatically — it identifies the table securely and cannot be guessed.
         </p>}
       </div>
@@ -262,12 +262,12 @@ function QRModal({ table, onClose, onRegenerate }) {
         <div className="inline-block p-4 bg-white rounded-2xl shadow-card border border-cafe-100">
           <img src={imgUrl} alt={`QR for table ${table.table_number}`} className="w-56 h-56 mx-auto" />
         </div>
-        <p className="font-display text-lg font-bold mt-3">TABLE {table.table_number}</p>
-        <p className="text-xs text-cafe-500 mt-1">{table.seats} seats · {table.area}</p>
-        <div className="mt-3 bg-cafe-50 dark:bg-cafe-900/60 rounded-xl p-2.5 text-[11px] font-mono break-all text-cafe-600 dark:text-cafe-300 select-all">
+        <p className="font-display text-title font-bold mt-4">TABLE {table.table_number}</p>
+        <p className="text-caption text-cafe-500 mt-2">{table.seats} seats · {table.area}</p>
+        <div className="mt-4 bg-cafe-50 dark:bg-cafe-900/60 rounded-xl p-2 text-caption font-mono break-all text-cafe-600 dark:text-cafe-300 select-all">
           {url}
         </div>
-        <p className="text-[11px] text-cafe-500 mt-3">Guests scan → menu opens with this table pre-selected.<br />Regenerating invalidates the old printed QR.</p>
+        <p className="text-caption text-cafe-500 mt-4">Guests scan → menu opens with this table pre-selected.<br />Regenerating invalidates the old printed QR.</p>
       </div>
     </Modal>
   );
@@ -282,34 +282,34 @@ function TableOrders({ table, onClose }) {
   if (!data) return <Drawer open onClose={onClose} title={`Table ${table.table_number} — Orders`}><Spinner /></Drawer>;
   return (
     <Drawer open onClose={onClose} title={`Table ${table.table_number} — Orders`}>
-      <div className="space-y-5">
+      <div className="space-y-6">
         <section>
-          <p className="text-xs font-bold uppercase tracking-wide text-cafe-500 mb-2">Current session</p>
+          <p className="text-caption font-bold uppercase tracking-wide text-cafe-500 mb-2">Current session</p>
           {data.current.length ? data.current.map(o => (
-            <Card key={o.id} className="p-3 mb-2">
+            <Card key={o.id} className="p-4 mb-2">
               <div className="flex justify-between items-center">
-                <span className="font-medium text-sm">{o.order_number}</span><StatusBadge status={o.status} />
+                <span className="font-medium text-body">{o.order_number}</span><StatusBadge status={o.status} />
               </div>
-              <div className="mt-2 space-y-1">
+              <div className="mt-2 space-y-2">
                 {o.items.map(it => (
-                  <p key={it.id} className="text-xs flex gap-2"><VegMark type={it.food_type} size={10} />{it.dish_name} ×{it.qty} <span className="text-cafe-400 ml-auto">{inr(it.total)}</span></p>
+                  <p key={it.id} className="text-caption flex gap-2"><VegMark type={it.food_type} size={10} />{it.dish_name} ×{it.qty} <span className="text-cafe-400 ml-auto">{inr(it.total)}</span></p>
                 ))}
               </div>
-              <p className="text-xs font-bold mt-2 flex justify-between border-t border-cafe-100 dark:border-cafe-900 pt-1.5">
+              <p className="text-caption font-bold mt-2 flex justify-between border-t border-cafe-100 dark:border-cafe-900 pt-2">
                 <span>{fmtTime(o.created_at)}</span><span>{inr(o.total)}</span>
               </p>
             </Card>
-          )) : <p className="text-sm text-cafe-400">No open orders.</p>}
+          )) : <p className="text-body text-cafe-400">No open orders.</p>}
         </section>
         <section>
-          <p className="text-xs font-bold uppercase tracking-wide text-cafe-500 mb-2">Past orders</p>
+          <p className="text-caption font-bold uppercase tracking-wide text-cafe-500 mb-2">Past orders</p>
           {data.history.length ? data.history.map(o => (
-            <div key={o.id} className="flex items-center justify-between py-2 border-b border-cafe-50 dark:border-cafe-900 text-sm">
-              <div><p>{o.order_number} {o.bill_number && <span className="text-xs text-cafe-400">· {o.bill_number}</span>}</p>
-                <p className="text-xs text-cafe-500">{timeAgo(o.created_at)}</p></div>
+            <div key={o.id} className="flex items-center justify-between py-2 border-b border-cafe-50 dark:border-cafe-900 text-body">
+              <div><p>{o.order_number} {o.bill_number && <span className="text-caption text-cafe-400">· {o.bill_number}</span>}</p>
+                <p className="text-caption text-cafe-500">{timeAgo(o.created_at)}</p></div>
               <div className="text-right"><p className="font-medium">{inr(o.total)}</p><StatusBadge status={o.status} /></div>
             </div>
-          )) : <p className="text-sm text-cafe-400">No history yet.</p>}
+          )) : <p className="text-body text-cafe-400">No history yet.</p>}
         </section>
       </div>
     </Drawer>
@@ -333,14 +333,14 @@ function TransferModal({ table, tables, onClose, onDone }) {
   return (
     <Modal open onClose={onClose} title={`Transfer Table ${table.table_number}`} size="sm"
       footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button loading={busy} disabled={!to} onClick={go}>Transfer</Button></>}>
-      <p className="text-sm text-cafe-500 mb-3">Moves the open session — orders, bill and all — to another free table.</p>
+      <p className="text-body text-cafe-500 mb-4">Moves the open session — orders, bill and all — to another free table.</p>
       <Field label="Move to table" required>
         <Select value={to} onChange={e => setTo(e.target.value)}>
           <option value="">Select target table…</option>
           {targets.map(t => <option key={t.id} value={t.id}>Table {t.table_number} ({t.seats} seats · {t.area})</option>)}
         </Select>
       </Field>
-      {!targets.length && <p className="text-xs text-amber-600 mt-2">No free tables available.</p>}
+      {!targets.length && <p className="text-caption text-amber-600 mt-2">No free tables available.</p>}
     </Modal>
   );
 }
@@ -383,30 +383,30 @@ function ReservationsPanel({ tables }) {
 
   return (
     <div>
-      <div className="flex justify-end mb-3">
+      <div className="flex justify-end mb-4">
         <Button icon={CalendarPlus} onClick={() => setOpen(true)}>New Reservation</Button>
       </div>
       {loading ? <Spinner full /> : !rows.length ? (
         <EmptyState icon={CalendarCheck} title="No reservations" message="Bookings made by staff will appear here." />
       ) : (
         <Card className="overflow-hidden">
-          <table className="w-full text-sm">
-            <thead className="bg-cafe-50 dark:bg-cafe-900/60 text-xs uppercase text-cafe-500 text-left">
-              <tr><th className="p-3">Guest</th><th>When</th><th>Party</th><th>Table</th><th>Status</th><th className="text-right pr-3">Actions</th></tr>
+          <table className="w-full text-body">
+            <thead className="bg-cafe-50 dark:bg-cafe-900/60 text-caption uppercase text-cafe-500 text-left">
+              <tr><th className="p-4">Guest</th><th>When</th><th>Party</th><th>Table</th><th>Status</th><th className="text-right pr-4">Actions</th></tr>
             </thead>
             <tbody>
               {rows.map(r => (
                 <tr key={r.id} className="border-t border-cafe-100 dark:border-cafe-900">
-                  <td className="p-3"><p className="font-medium">{r.customer_name}</p><p className="text-xs text-cafe-500">{r.phone || '—'}</p></td>
-                  <td className="text-xs">{new Date(r.reserved_for).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</td>
+                  <td className="p-4"><p className="font-medium">{r.customer_name}</p><p className="text-caption text-cafe-500">{r.phone || '—'}</p></td>
+                  <td className="text-caption">{new Date(r.reserved_for).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</td>
                   <td>{r.party_size} pax</td>
                   <td>{r.table_number ? `T${r.table_number}` : 'Any'}</td>
                   <td><Badge color={tone[r.status] || 'gray'}>{r.status}</Badge></td>
-                  <td className="text-right pr-3 whitespace-nowrap">
-                    {r.status === 'confirmed' && <Button size="sm" variant="success" onClick={() => setStatus(r, 'seated')} className="!py-1 !px-2 !text-[11px]">Seat</Button>}
-                    {r.status === 'seated' && <Button size="sm" variant="outline" onClick={() => setStatus(r, 'completed')} className="!py-1 !px-2 !text-[11px]">Complete</Button>}
-                    {['confirmed', 'seated'].includes(r.status) && <Button size="sm" variant="ghost" onClick={() => setStatus(r, 'cancelled')} className="!py-1 !px-2 !text-[11px]">Cancel</Button>}
-                    <button onClick={() => remove(r)} className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg ml-1"><Trash2 size={14} /></button>
+                  <td className="text-right pr-4 whitespace-nowrap">
+                    {r.status === 'confirmed' && <Button size="sm" variant="success" onClick={() => setStatus(r, 'seated')} className="!py-2 !px-2 !text-caption">Seat</Button>}
+                    {r.status === 'seated' && <Button size="sm" variant="outline" onClick={() => setStatus(r, 'completed')} className="!py-2 !px-2 !text-caption">Complete</Button>}
+                    {['confirmed', 'seated'].includes(r.status) && <Button size="sm" variant="ghost" onClick={() => setStatus(r, 'cancelled')} className="!py-2 !px-2 !text-caption">Cancel</Button>}
+                    <button onClick={() => remove(r)} className="p-2 text-red-500 hover:bg-red-50 rounded-lg ml-2"><Trash2 size={14} /></button>
                   </td>
                 </tr>
               ))}
@@ -417,9 +417,9 @@ function ReservationsPanel({ tables }) {
 
       <Modal open={open} onClose={() => setOpen(false)} title="New Reservation" size="sm"
         footer={<><Button variant="ghost" onClick={() => setOpen(false)}>Cancel</Button><Button onClick={create}>Create</Button></>}>
-        <div className="space-y-3">
+        <div className="space-y-4">
           <Field label="Guest name" required><Input value={form.customer_name} onChange={e => setForm(f => ({ ...f, customer_name: e.target.value }))} /></Field>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-4">
             <Field label="Phone"><Input value={form.phone} onChange={e => setForm(f => ({ ...f, phone: e.target.value }))} /></Field>
             <Field label="Party size"><Input type="number" min="1" value={form.party_size} onChange={e => setForm(f => ({ ...f, party_size: e.target.value }))} /></Field>
           </div>

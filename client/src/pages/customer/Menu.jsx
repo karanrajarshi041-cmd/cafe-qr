@@ -201,10 +201,10 @@ export default function CustomerMenu() {
   const activeCount = liveOrders.filter(o => !['completed', 'cancelled'].includes(o.status)).length;
 
   if (loading) return (
-    <div className="min-h-screen bg-cafe-50 pb-28">
+    <div className="min-h-screen pb-28">
       <div className="max-w-3xl mx-auto px-4 pt-6">
-        <div className="skeleton-shimmer h-12 w-56 rounded-2xl mb-5" />
-        <p className="text-cafe-600 text-sm font-medium mb-4">{t('loading')}</p>
+        <div className="skeleton-shimmer h-12 w-56 rounded-2xl mb-4" />
+        <p className="text-secondary text-body font-medium mb-4">{t('loading')}</p>
         <DishSkeletonGrid count={4} />
       </div>
     </div>
@@ -215,15 +215,15 @@ export default function CustomerMenu() {
     // table code is invalid — say the menu is temporarily unavailable.
     const badQr = error.status === 404;
     return (
-      <div className="min-h-screen flex items-center justify-center p-6 bg-cafe-50">
+      <div className="min-h-screen flex items-center justify-center p-6">
         <div className="text-center max-w-sm animate-fade-in">
-          <div className="mx-auto h-16 w-16 rounded-2xl bg-red-100 text-red-500 flex items-center justify-center mb-4"><X size={30} /></div>
-          <h1 className="font-display text-xl font-bold text-cafe-950">{badQr ? t('invalidQr') : t('menuUnavailable')}</h1>
-          <p className="text-sm text-cafe-500 mt-2">{error.message}</p>
-          <p className="text-xs text-cafe-400 mt-4">{badQr ? t('invalidMsg') : t('unavailableMsg')}</p>
+          <div className="mx-auto h-16 w-16 rounded-2xl glass-1 text-red-500 flex items-center justify-center mb-4"><X size={30} /></div>
+          <h1 className="h-title">{badQr ? t('invalidQr') : t('menuUnavailable')}</h1>
+          <p className="text-body text-secondary mt-2">{error.message}</p>
+          <p className="text-caption text-tertiary mt-4">{badQr ? t('invalidMsg') : t('unavailableMsg')}</p>
           {!badQr && (
             <button onClick={() => { setError(null); setLoading(true); load(); }}
-              className="mt-5 px-4 py-2 rounded-xl bg-cafe-800 text-white text-sm font-medium">
+              className="mt-6 px-4 py-2 rounded-xl bg-cafe-800 text-white text-body font-medium">
               {t('retry')}
             </button>
           )}
@@ -236,20 +236,20 @@ export default function CustomerMenu() {
   const table = data.table;
 
   return (
-    <div className="min-h-screen bg-cafe-50 pb-28">
-      {/* ---------- Header ---------- */}
-      <header className="sticky top-0 z-40 bg-cafe-950 text-white shadow-lg">
-        <div className="max-w-3xl mx-auto px-4 py-3 flex items-center gap-3">
+    <div className="min-h-screen pb-28">
+      {/* ---------- Header — layered glass (dark) + ambient underline ---------- */}
+      <header className="sticky top-0 z-40 glass-dark text-white">
+        <div className="max-w-3xl mx-auto px-4 py-4 flex items-center gap-4">
           <div className="h-10 w-10 rounded-xl bg-gold text-cafe-950 flex items-center justify-center font-display font-bold overflow-hidden shrink-0">
             <img src={cafe.logo || '/logo.png'} alt="G.D. & Co. Cafe logo" className="h-full w-full object-cover" />
           </div>
           <div className="min-w-0 flex-1">
-            <p className="font-display font-bold leading-tight truncate">{cafe.name}</p>
-            <p className="text-[11px] text-gold/90 truncate flex items-center gap-1">
+            <p className="font-display font-bold text-body leading-tight truncate">{cafe.name}</p>
+            <p className="text-caption text-gold/90 truncate flex items-center gap-2">
               <MapPin size={10} /> {cafe.address || cafe.tagline || ''}
             </p>
           </div>
-          <span className="px-2.5 py-1 rounded-lg bg-white/15 text-[11px] font-bold shrink-0">
+          <span className="px-2 py-2 rounded-lg bg-white/15 text-caption font-bold shrink-0">
             {t('table')} {table.table_number}
           </span>
           {cafe.whatsapp_enabled && cafe.whatsapp_number && (
@@ -261,10 +261,11 @@ export default function CustomerMenu() {
             className="p-2 rounded-lg hover:bg-white/10 text-white/80 shrink-0"><Languages size={16} /></button>
         </div>
         {data.happy_hour.active && (
-          <div className="bg-gradient-to-r from-gold to-amber-500 text-cafe-950 text-center text-xs font-bold py-1.5 px-4">
+          <div className="bg-gradient-to-r from-gold to-amber-500 text-cafe-950 text-center text-caption font-bold py-2 px-4">
             🕐 {t('happyHour')} · {data.happy_hour.percent}% {t('off')} · {data.happy_hour.start}–{data.happy_hour.end}
           </div>
         )}
+        <div aria-hidden className="h-px bg-gradient-to-r from-transparent via-gold/40 to-transparent" />
       </header>
 
       {/* ---------- Search + chips ---------- */}
@@ -277,13 +278,13 @@ export default function CustomerMenu() {
             className="flex-1"
           />
           <button onClick={() => setVegOnly(v => !v)}
-            className={cx('px-3.5 rounded-2xl border-2 text-xs font-bold flex items-center gap-1.5 transition shadow-sm',
-              vegOnly ? 'border-emerald-500 bg-emerald-50 text-emerald-700' : 'border-cafe-200 bg-white text-cafe-500')}>
+            className={cx('px-4 rounded-2xl border-2 text-caption font-bold flex items-center gap-2 transition shadow-sm',
+              vegOnly ? 'border-emerald-500 bg-emerald-50 text-emerald-700' : 'border-cafe-200 bg-white/80 backdrop-blur text-cafe-500')}>
             <VegMark type="veg" size={13} /> {t('vegOnly')}
           </button>
         </div>
 
-        <div className="flex gap-2 mt-3 overflow-x-auto btn-scroll pb-1">
+        <div className="flex gap-2 mt-4 overflow-x-auto btn-scroll pb-2">
           <Chip active={cat === 'all'} onClick={() => setCat('all')}>{t('all')}</Chip>
           {data.categories.map(c => (
             <Chip key={c.id} active={cat === String(c.id)} onClick={() => setCat(String(c.id))}>{c.name}</Chip>
@@ -292,18 +293,18 @@ export default function CustomerMenu() {
       </div>
 
       {/* ---------- Dish grid ---------- */}
-      <main className="max-w-3xl mx-auto px-4 mt-3">
+      <main className="max-w-3xl mx-auto px-4 mt-4">
         <div className="flex items-baseline justify-between mb-2">
-          <h2 className="font-display font-bold text-cafe-950">
+          <h2 className="h-title">
             {cat === 'all' ? t('menu') : data.categories.find(c => String(c.id) === cat)?.name}
           </h2>
-          <span className="text-xs text-cafe-500">{dishes.length} {t('items')}</span>
+          <span className="text-caption text-tertiary">{dishes.length} {t('items')}</span>
         </div>
 
         {!dishes.length ? (
           <EmptyState icon={PackageOpen} title={t('emptyCat')} message={q ? `"${q}"` : ''} />
         ) : (
-          <div className="grid sm:grid-cols-2 gap-3.5 pb-6">
+          <div className="grid sm:grid-cols-2 gap-4 pb-6">
             {dishes.map(d => (
               <Tilt key={d.id} max={4} className="h-full">
                 <DishCard d={d} t={t} onOpen={() => setDetailDish(d)}
@@ -314,27 +315,27 @@ export default function CustomerMenu() {
         )}
       </main>
 
-      {/* ---------- Floating action bar ---------- */}
-      <div className="fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t border-cafe-200 shadow-[0_-8px_30px_rgba(59,35,20,0.12)]">
-        <div className="max-w-3xl mx-auto px-4 py-2.5 flex items-center gap-2">
+      {/* ---------- Floating action bar — layered glass (glass-2) + ambient glow ---------- */}
+      <div className="fixed bottom-0 inset-x-0 z-40 glass-2 border-x-0 border-b-0 shadow-ambient-top">
+        <div className="max-w-3xl mx-auto px-4 py-2 flex items-center gap-2">
           <button onClick={() => request('waiter')}
-            className="flex flex-col items-center px-3 py-1.5 rounded-xl text-cafe-700 hover:bg-cafe-100 transition shrink-0">
-            <BellRing size={17} /><span className="text-[10px] font-bold mt-0.5">{t('requestWaiter')}</span>
+            className="flex flex-col items-center px-4 py-2 rounded-xl text-cafe-700 hover:bg-cafe-100 transition shrink-0">
+            <BellRing size={17} /><span className="text-caption font-bold mt-2">{t('requestWaiter')}</span>
           </button>
           <button onClick={() => request('bill')}
-            className="flex flex-col items-center px-3 py-1.5 rounded-xl text-cafe-700 hover:bg-cafe-100 transition shrink-0">
-            <Receipt size={17} /><span className="text-[10px] font-bold mt-0.5">{t('requestBill')}</span>
+            className="flex flex-col items-center px-4 py-2 rounded-xl text-cafe-700 hover:bg-cafe-100 transition shrink-0">
+            <Receipt size={17} /><span className="text-caption font-bold mt-2">{t('requestBill')}</span>
           </button>
           <div className="flex-1" />
           <button onClick={() => setSheet('orders')}
-            className="relative flex flex-col items-center px-3 py-1.5 rounded-xl text-cafe-700 hover:bg-cafe-100 transition shrink-0">
-            <ChefHat size={17} /><span className="text-[10px] font-bold mt-0.5">{t('myOrders')}</span>
-            {activeCount > 0 && <span className="absolute -top-0.5 right-1 h-4 min-w-4 px-1 rounded-full bg-sky-500 text-white text-[9px] font-bold flex items-center justify-center">{activeCount}</span>}
+            className="relative flex flex-col items-center px-4 py-2 rounded-xl text-cafe-700 hover:bg-cafe-100 transition shrink-0">
+            <ChefHat size={17} /><span className="text-caption font-bold mt-2">{t('myOrders')}</span>
+            {activeCount > 0 && <span className="absolute top-0 right-2 h-4 min-w-4 px-1 rounded-full bg-sky-500 text-white text-caption font-bold flex items-center justify-center">{activeCount}</span>}
           </button>
           <button onClick={() => setSheet('cart')} disabled={!cartCount}
-            className="flex items-center gap-2 pl-3 pr-4 py-2.5 rounded-2xl bg-cafe-800 text-white font-bold text-sm shadow-lg disabled:opacity-40 active:scale-95 transition whitespace-nowrap shrink-0">
+            className="flex items-center gap-2 pl-4 pr-4 py-2 rounded-2xl bg-cafe-800 text-white font-bold text-body shadow-lg disabled:opacity-40 active:scale-95 transition whitespace-nowrap shrink-0">
             <span className="relative"><ShoppingBag size={18} />
-              {cartCount > 0 && <span className="absolute -top-2 -right-2.5 h-4.5 min-w-[18px] px-1 rounded-full bg-gold text-cafe-950 text-[10px] font-bold flex items-center justify-center">{cartCount}</span>}
+              {cartCount > 0 && <span className="absolute -top-2 -right-2 h-4 min-w-[18px] px-1 rounded-full bg-gold text-cafe-950 text-caption font-bold flex items-center justify-center">{cartCount}</span>}
             </span>
             {cartCount ? inr(grand) : t('viewCart')}
           </button>
@@ -351,24 +352,24 @@ export default function CustomerMenu() {
             <EmptyState icon={ShoppingBag} title={t('emptyCart')} message="Tap + on any dish to get started" />
           ) : (
             <div className="space-y-4">
-              <div className="space-y-2.5">
+              <div className="space-y-2">
                 {cartLines.map((l, i) => (
-                  <div key={i} className="flex gap-3 bg-cafe-50 dark:bg-cafe-900/60 rounded-2xl p-3">
+                  <div key={i} className="flex gap-4 glass-1 rounded-2xl p-4">
                     <div className="h-14 w-14 rounded-xl overflow-hidden bg-cafe-100 shrink-0">
                       {l.dish.dish_image && <img src={l.dish.dish_image} alt="" className="h-full w-full object-cover" />}
                     </div>
                     <div className="min-w-0 flex-1">
-                      <p className="text-sm font-bold flex items-center gap-1.5"><VegMark type={l.dish.food_type} size={11} />{l.dish.dish_name}</p>
-                      {l.sizeName && <p className="text-[11px] text-cafe-500">{l.sizeName}</p>}
-                      {!!l.addons?.length && <p className="text-[11px] text-cafe-500">+ {l.addons.map(a => a.name).join(', ')}</p>}
-                      {l.notes && <p className="text-[11px] text-amber-600">📝 {l.notes}</p>}
-                      <div className="flex items-center justify-between mt-1.5">
-                        <div className="flex items-center gap-2 bg-white dark:bg-cafe-950 rounded-xl border border-cafe-200 dark:border-cafe-800">
-                          <button onClick={() => changeQty(i, -1)} className="p-1.5 text-cafe-600 hover:text-red-500">{l.qty > 1 ? <Minus size={14} /> : <Trash2 size={14} className="text-red-500" />}</button>
-                          <span className="text-sm font-bold w-5 text-center">{l.qty}</span>
-                          <button onClick={() => changeQty(i, 1)} className="p-1.5 text-cafe-600 hover:text-emerald-600"><Plus size={14} /></button>
+                      <p className="text-body font-bold flex items-center gap-2"><VegMark type={l.dish.food_type} size={11} />{l.dish.dish_name}</p>
+                      {l.sizeName && <p className="text-caption text-secondary">{l.sizeName}</p>}
+                      {!!l.addons?.length && <p className="text-caption text-secondary">+ {l.addons.map(a => a.name).join(', ')}</p>}
+                      {l.notes && <p className="text-caption text-amber-600">📝 {l.notes}</p>}
+                      <div className="flex items-center justify-between mt-2">
+                        <div className="flex items-center gap-2 bg-white/80 dark:bg-cafe-950 rounded-xl border border-cafe-200 dark:border-cafe-800">
+                          <button onClick={() => changeQty(i, -1)} className="p-2 text-cafe-600 hover:text-red-500">{l.qty > 1 ? <Minus size={14} /> : <Trash2 size={14} className="text-red-500" />}</button>
+                          <span className="text-body font-bold w-5 text-center">{l.qty}</span>
+                          <button onClick={() => changeQty(i, 1)} className="p-2 text-cafe-600 hover:text-emerald-600"><Plus size={14} /></button>
                         </div>
-                        <span className="font-bold text-sm">{inr(l.lineTotal)}</span>
+                        <span className="font-bold text-body">{inr(l.lineTotal)}</span>
                       </div>
                     </div>
                   </div>
@@ -376,31 +377,31 @@ export default function CustomerMenu() {
               </div>
 
               {/* guest info */}
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-2 gap-2">
                 <input value={guest.name} onChange={e => setGuest(g => ({ ...g, name: e.target.value }))} placeholder={t('name')}
-                  className="px-3.5 py-2.5 rounded-xl border border-cafe-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-gold/50" />
+                  className="px-4 py-2 rounded-xl border border-cafe-200 bg-white/80 backdrop-blur text-body focus:outline-none focus:ring-2 focus:ring-gold/50" />
                 <input value={guest.phone} onChange={e => setGuest(g => ({ ...g, phone: e.target.value }))} placeholder={t('phone')} inputMode="tel"
-                  className="px-3.5 py-2.5 rounded-xl border border-cafe-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-gold/50" />
+                  className="px-4 py-2 rounded-xl border border-cafe-200 bg-white/80 backdrop-blur text-body focus:outline-none focus:ring-2 focus:ring-gold/50" />
               </div>
               <div className="flex gap-2">
                 {['dine_in', 'takeaway', 'delivery'].map(ty => (
                   <button key={ty} onClick={() => setOrderType(ty)}
-                    className={cx('flex-1 py-2.5 rounded-xl border-2 text-xs font-bold transition',
-                      orderType === ty ? 'border-gold bg-gold-soft/50 text-cafe-900' : 'border-cafe-200 bg-white text-cafe-500')}>
+                    className={cx('flex-1 py-2 rounded-xl border-2 text-caption font-bold transition',
+                      orderType === ty ? 'border-gold bg-gold-soft/50 text-cafe-900' : 'border-cafe-200 bg-white/80 text-cafe-500')}>
                     {t(ty === 'dine_in' ? 'dineIn' : ty === 'takeaway' ? 'takeaway' : 'delivery')}
                   </button>
                 ))}
               </div>
               <input value={guest.notes} onChange={e => setGuest(g => ({ ...g, notes: e.target.value }))} placeholder={t('leaveNote')}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-cafe-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-gold/50" />
+                className="w-full px-4 py-2 rounded-xl border border-cafe-200 bg-white/80 backdrop-blur text-body focus:outline-none focus:ring-2 focus:ring-gold/50" />
 
               {/* totals */}
-              <div className="rounded-2xl bg-cafe-50 dark:bg-cafe-900/60 p-4 text-sm space-y-1.5">
+              <div className="rounded-2xl glass-1 p-4 text-body space-y-2">
                 <Row l={t('subtotal')} v={inr(subtotal)} />
                 {hhDiscount > 0 && <Row l={`${t('discount')} (happy hour ${data.happy_hour.percent}%)`} v={`-${inr(hhDiscount)}`} green />}
                 {gst > 0 && <Row l={`GST @ ${cafe.gst_percent}%`} v={inr(gst)} />}
                 {service > 0 && <Row l={t('service')} v={inr(service)} />}
-                <div className="flex justify-between font-bold text-base pt-1.5 border-t border-cafe-200 dark:border-cafe-700">
+                <div className="flex justify-between font-bold text-title pt-2 border-t border-cafe-900/10 dark:border-white/10">
                   <span>{t('total')}</span><span className="text-cafe-900 dark:text-gold">{inr(grand)}</span>
                 </div>
               </div>
@@ -424,7 +425,7 @@ export default function CustomerMenu() {
           {!liveOrders.length ? (
             <EmptyState icon={ChefHat} title={t('noOrders')} message="Your orders will appear here with live status" />
           ) : (
-            <div className="space-y-3">
+            <div className="space-y-4">
               {liveOrders.map(o => (
                 <OrderCard key={o.id} o={o} t={t} lang={lang} onRate={() => setFeedbackFor(o)} />
               ))}
@@ -443,8 +444,8 @@ export default function CustomerMenu() {
 
 const Chip = ({ active, onClick, children }) => (
   <button onClick={onClick}
-    className={cx('px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition shadow-sm border',
-      active ? 'bg-cafe-900 text-gold border-cafe-900' : 'bg-white text-cafe-600 border-cafe-200 hover:border-gold')}>
+    className={cx('px-4 py-2 rounded-xl text-caption font-bold whitespace-nowrap transition shadow-sm border',
+      active ? 'bg-cafe-900 text-gold border-cafe-900' : 'bg-white/80 backdrop-blur text-cafe-600 border-cafe-200 hover:border-gold')}>
     {children}
   </button>
 );
@@ -456,48 +457,48 @@ function DishCard({ d, t, onOpen, inCart }) {
   const blocked = soldOut || tempOff;
   return (
     <div onClick={onOpen}
-      className={cx('bg-white rounded-2xl overflow-hidden shadow-card border border-cafe-100 flex flex-col h-full cursor-pointer hover:shadow-pop hover:-translate-y-0.5 transition-all group', blocked && 'opacity-70')}>
+      className={cx('glass-1 card-ambient rounded-2xl overflow-hidden flex flex-col h-full cursor-pointer hover:-translate-y-0.5 group', blocked && 'opacity-70')}>
       <div className="relative h-36 bg-cafe-100 overflow-hidden">
         {d.dish_image ? <img src={d.dish_image} alt={d.dish_name} loading="lazy" className="h-full w-full object-cover group-hover:scale-105 transition duration-500" />
-          : <div className="h-full flex items-center justify-center text-4xl">🍽</div>}
+          : <div className="h-full flex items-center justify-center text-display">🍽</div>}
         {d.offer_price && !blocked && (
-          <span className="absolute top-2 left-2 px-2 py-1 rounded-lg bg-red-600 text-white text-[10px] font-bold shadow">
+          <span className="absolute top-2 left-2 px-2 py-2 rounded-lg bg-red-600 text-white text-caption font-bold shadow">
             {d.discount_price ? `${Math.round((1 - d.discount_price / d.price) * 100)}% OFF` : 'OFFER'}
           </span>
         )}
         {d.is_bestseller && !blocked && (
-          <span className="absolute top-2 right-2 px-2 py-1 rounded-lg bg-gold text-cafe-950 text-[10px] font-bold shadow flex items-center gap-0.5">
+          <span className="absolute top-2 right-2 px-2 py-2 rounded-lg bg-gold text-cafe-950 text-caption font-bold shadow flex items-center gap-2">
             <Star size={9} className="fill-cafe-950" /> BESTSELLER
           </span>
         )}
         {blocked && (
           <div className="absolute inset-0 bg-white/70 dark:bg-black/60 flex flex-col items-center justify-center backdrop-blur-[1px]">
-            <span className="px-3 py-1.5 rounded-full bg-red-600 text-white text-xs font-bold">{soldOut ? t('soldOut') : t('unavailable')}</span>
+            <span className="px-4 py-2 rounded-full bg-red-600 text-white text-caption font-bold">{soldOut ? t('soldOut') : t('unavailable')}</span>
           </div>
         )}
       </div>
-      <div className="p-3.5 flex flex-col flex-1">
+      <div className="p-4 flex flex-col flex-1">
         <div className="flex items-start justify-between gap-2">
-          <p className="font-bold text-sm leading-snug flex items-center gap-1.5">
+          <p className="font-bold text-body leading-snug flex items-center gap-2">
             <VegMark type={d.food_type} size={12} />{d.dish_name}
           </p>
-          <div className="flex items-center gap-1 shrink-0">
-            {d.rating && <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded flex items-center gap-0.5"><Star size={9} className="fill-emerald-700" />{d.rating}</span>}
+          <div className="flex items-center gap-2 shrink-0">
+            {d.rating && <span className="text-caption font-bold text-emerald-700 bg-emerald-50 px-2 py-2 rounded flex items-center gap-2"><Star size={9} className="fill-emerald-700" />{d.rating}</span>}
             <LiquidHeart active={liked} onToggle={() => setLiked(v => !v)} size={18} />
           </div>
         </div>
-        <p className="text-xs text-cafe-500 mt-1 line-clamp-2 leading-relaxed">{d.description}</p>
-        <div className="flex items-center justify-between mt-2.5 pt-2 border-t border-cafe-50">
-          <div className="flex items-baseline gap-1.5">
-            <span className="font-display font-bold">{inr(d.final_price)}</span>
-            {d.final_price < d.price && <span className="text-xs text-cafe-400 line-through">{inr(d.price)}</span>}
-            <span className="text-[10px] text-cafe-400 flex items-center gap-0.5 ml-1"><Clock size={9} />{d.preparation_time}{t('min')}</span>
+        <p className="text-caption text-secondary mt-2 line-clamp-2 leading-relaxed">{d.description}</p>
+        <div className="flex items-center justify-between mt-2 pt-2 border-t border-cafe-900/10 dark:border-white/10">
+          <div className="flex items-baseline gap-2">
+            <span className="font-display font-bold text-body">{inr(d.final_price)}</span>
+            {d.final_price < d.price && <span className="text-caption text-tertiary line-through">{inr(d.price)}</span>}
+            <span className="text-caption text-tertiary flex items-center gap-2 ml-2"><Clock size={9} />{d.preparation_time}{t('min')}</span>
           </div>
           {blocked ? (
-            <span className="text-[11px] font-bold text-red-500 px-2 py-1.5">{t('soldOut')}</span>
+            <span className="text-caption font-bold text-red-500 px-2 py-2">{t('soldOut')}</span>
           ) : (
             <button onClick={e => { e.stopPropagation(); onOpen(); }}
-              className="px-3.5 py-1.5 rounded-xl bg-cafe-800 text-white text-xs font-bold shadow active:scale-95 transition flex items-center gap-1">
+              className="px-4 py-2 rounded-xl bg-cafe-800 text-white text-caption font-bold shadow active:scale-95 transition flex items-center gap-2">
               <Plus size={13} />{inCart ? inCart : t('add')}
             </button>
           )}
@@ -519,34 +520,34 @@ function DishModal({ dish, t, onClose, onAdd, happyHour }) {
 
   return (
     <Modal open onClose={onClose} title="" size="md">
-      <div className="-mx-5 -mt-4">
+      <div className="-mx-6 -mt-4">
         <div className="relative h-52 bg-cafe-100">
           {dish.dish_image ? <img src={dish.dish_image} alt="" className="h-full w-full object-cover" /> : <div className="h-full flex items-center justify-center text-5xl">🍽</div>}
-          <button onClick={onClose} className="absolute top-3 right-3 p-2 rounded-full bg-white/90 shadow text-cafe-700"><X size={17} /></button>
-          {dish.offer_price && <span className="absolute bottom-3 left-3 px-2.5 py-1 rounded-lg bg-red-600 text-white text-xs font-bold">{happyHour?.active && !dish.discount_price ? `${happyHour.percent}% HAPPY HOUR OFF` : `${Math.round((1 - dish.discount_price / dish.price) * 100)}% OFF`}</span>}
+          <button onClick={onClose} className="absolute top-4 right-4 p-2 rounded-full bg-white/90 shadow text-cafe-700"><X size={17} /></button>
+          {dish.offer_price && <span className="absolute bottom-4 left-4 px-2 py-2 rounded-lg bg-red-600 text-white text-caption font-bold">{happyHour?.active && !dish.discount_price ? `${happyHour.percent}% HAPPY HOUR OFF` : `${Math.round((1 - dish.discount_price / dish.price) * 100)}% OFF`}</span>}
         </div>
-        <div className="px-5 py-4">
-          <div className="flex items-start justify-between gap-3">
-            <h3 className="font-display text-lg font-bold flex items-center gap-2"><VegMark type={dish.food_type} size={14} />{dish.dish_name}</h3>
+        <div className="px-6 py-4">
+          <div className="flex items-start justify-between gap-4">
+            <h3 className="h-title flex items-center gap-2"><VegMark type={dish.food_type} size={14} />{dish.dish_name}</h3>
             <div className="text-right shrink-0">
-              <p className="font-display text-lg font-bold">{inr(dish.final_price)}</p>
-              {dish.final_price < dish.price && <p className="text-xs text-cafe-400 line-through">{inr(dish.price)}</p>}
+              <p className="h-title">{inr(dish.final_price)}</p>
+              {dish.final_price < dish.price && <p className="text-caption text-tertiary line-through">{inr(dish.price)}</p>}
             </div>
           </div>
-          <p className="text-sm text-cafe-500 mt-1.5 leading-relaxed">{dish.description}</p>
-          <div className="flex gap-3 text-xs text-cafe-500 mt-2">
-            <span className="flex items-center gap-1"><Clock size={11} />{dish.preparation_time} {t('min')}</span>
+          <p className="text-body text-secondary mt-2 leading-relaxed">{dish.description}</p>
+          <div className="flex gap-4 text-caption text-secondary mt-2">
+            <span className="flex items-center gap-2"><Clock size={11} />{dish.preparation_time} {t('min')}</span>
             {dish.calories && <span>{dish.calories} kcal</span>}
             {dish.spicy_level > 0 && <span>{'🌶'.repeat(dish.spicy_level)}</span>}
           </div>
 
           {!!dish.sizes?.length && (
             <div className="mt-4">
-              <p className="text-xs font-bold uppercase tracking-wide text-cafe-500 mb-1.5">Portion size</p>
+              <p className="h-label mb-2">Portion size</p>
               <div className="flex gap-2 flex-wrap">
                 {dish.sizes.map(s => (
                   <button key={s.name} onClick={() => setSize(s.name)}
-                    className={cx('px-3.5 py-2 rounded-xl border-2 text-xs font-bold transition',
+                    className={cx('px-4 py-2 rounded-xl border-2 text-caption font-bold transition',
                       size === s.name ? 'border-gold bg-gold-soft/50 text-cafe-900' : 'border-cafe-200 text-cafe-600')}>
                     {s.name} {Number(s.price_delta) > 0 && <span className="text-emerald-600">+{inr(s.price_delta)}</span>}
                   </button>
@@ -557,13 +558,13 @@ function DishModal({ dish, t, onClose, onAdd, happyHour }) {
 
           {!!dish.addons?.length && (
             <div className="mt-4">
-              <p className="text-xs font-bold uppercase tracking-wide text-cafe-500 mb-1.5">Add-ons</p>
-              <div className="space-y-1.5">
+              <p className="h-label mb-2">Add-ons</p>
+              <div className="space-y-2">
                 {dish.addons.map(a => (
-                  <label key={a.name} className="flex items-center gap-2.5 p-2.5 rounded-xl border border-cafe-100 dark:border-cafe-900 cursor-pointer hover:bg-cafe-50">
+                  <label key={a.name} className="flex items-center gap-2 p-2 rounded-xl border border-cafe-900/10 dark:border-white/10 cursor-pointer hover:bg-cafe-50">
                     <input type="checkbox" checked={addons.some(x => x.name === a.name)} onChange={() => toggleAddon(a)} className="rounded accent-cafe-800 w-4 h-4" />
-                    <span className="text-sm flex-1">{a.name}</span>
-                    <span className="text-sm font-bold text-emerald-700">+{inr(a.price)}</span>
+                    <span className="text-body flex-1">{a.name}</span>
+                    <span className="text-body font-bold text-emerald-700">+{inr(a.price)}</span>
                   </label>
                 ))}
               </div>
@@ -571,20 +572,20 @@ function DishModal({ dish, t, onClose, onAdd, happyHour }) {
           )}
 
           <div className="mt-4">
-            <p className="text-xs font-bold uppercase tracking-wide text-cafe-500 mb-1.5">{t('qty')}</p>
-            <div className="flex items-center gap-3">
-              <div className="flex items-center gap-3 bg-cafe-50 dark:bg-cafe-900 rounded-2xl border border-cafe-200 dark:border-cafe-800 px-3 py-1.5">
-                <button onClick={() => setQty(q => Math.max(1, q - 1))} className="p-1 text-cafe-600 hover:text-red-500"><Minus size={16} /></button>
-                <span className="font-bold w-6 text-center">{qty}</span>
-                <button onClick={() => setQty(q => Math.min(30, q + 1))} className="p-1 text-cafe-600 hover:text-emerald-600"><Plus size={16} /></button>
+            <p className="h-label mb-2">{t('qty')}</p>
+            <div className="flex items-center gap-4">
+              <div className="flex items-center gap-4 glass-1 rounded-2xl px-4 py-2">
+                <button onClick={() => setQty(q => Math.max(1, q - 1))} className="p-2 text-cafe-600 hover:text-red-500"><Minus size={16} /></button>
+                <span className="font-bold w-6 text-center text-body">{qty}</span>
+                <button onClick={() => setQty(q => Math.min(30, q + 1))} className="p-2 text-cafe-600 hover:text-emerald-600"><Plus size={16} /></button>
               </div>
               <input value={notes} onChange={e => setNotes(e.target.value)} placeholder={t('cookingNote')}
-                className="flex-1 px-3.5 py-2.5 rounded-2xl border border-cafe-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-gold/50" />
+                className="flex-1 px-4 py-2 rounded-2xl border border-cafe-200 bg-white/80 backdrop-blur text-body focus:outline-none focus:ring-2 focus:ring-gold/50" />
             </div>
           </div>
 
           <button onClick={() => onAdd(dish, { qty, size, addons, notes })}
-            className="w-full mt-5 py-3.5 rounded-2xl bg-cafe-800 text-white font-bold shadow-lg active:scale-[0.98] transition flex items-center justify-center gap-2">
+            className="w-full mt-6 py-4 rounded-2xl bg-cafe-800 text-white font-bold shadow-lg active:scale-[0.98] transition flex items-center justify-center gap-2">
             <ShoppingBag size={17} /> {t('addToCart')} · {inr(lineTotal)}
           </button>
         </div>
@@ -595,13 +596,13 @@ function DishModal({ dish, t, onClose, onAdd, happyHour }) {
 
 function Sheet({ onClose, title, children }) {
   return (
-    <div className="fixed inset-0 z-50 bg-black/50 animate-fade-in" onMouseDown={e => e.target === e.currentTarget && onClose()}>
-      <div className="absolute bottom-0 inset-x-0 max-h-[88vh] bg-white dark:bg-cafe-950 rounded-t-3xl shadow-pop flex flex-col animate-slide-up">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-cafe-100 dark:border-cafe-900 shrink-0">
-          <h3 className="font-display text-lg font-bold">{title}</h3>
-          <button onClick={onClose} className="p-2 rounded-full hover:bg-cafe-100 dark:hover:bg-cafe-900"><X size={18} /></button>
+    <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm animate-fade-in" onMouseDown={e => e.target === e.currentTarget && onClose()}>
+      <div className="glass-3 absolute bottom-0 inset-x-0 max-h-[88vh] rounded-t-3xl flex flex-col animate-slide-up">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-cafe-900/10 dark:border-white/10 shrink-0">
+          <h3 className="h-title">{title}</h3>
+          <button onClick={onClose} className="p-2 rounded-full hover:bg-cafe-100 dark:hover:bg-white/10"><X size={18} /></button>
         </div>
-        <div className="overflow-y-auto px-5 py-4 flex-1">{children}</div>
+        <div className="overflow-y-auto px-6 py-4 flex-1">{children}</div>
       </div>
     </div>
   );
@@ -611,13 +612,13 @@ function OrderCard({ o, t, lang, onRate }) {
   const flowIdx = STATUS_FLOW.indexOf(o.status);
   const cancelled = o.status === 'cancelled';
   return (
-    <div className="rounded-2xl border border-cafe-100 dark:border-cafe-900 overflow-hidden bg-white dark:bg-cafe-900/40">
-      <div className="flex items-center justify-between px-4 py-3 bg-cafe-50 dark:bg-cafe-900/60">
+    <div className="rounded-2xl border border-cafe-900/10 dark:border-white/10 overflow-hidden glass-1">
+      <div className="flex items-center justify-between px-4 py-4 bg-cafe-50/60 dark:bg-white/5">
         <div>
-          <p className="font-bold text-sm">{o.order_number}</p>
-          <p className="text-[11px] text-cafe-500">{t('placedAt')} {new Date(o.created_at.replace(' ', 'T') + 'Z').toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</p>
+          <p className="font-bold text-body">{o.order_number}</p>
+          <p className="text-caption text-secondary">{t('placedAt')} {new Date(o.created_at.replace(' ', 'T') + 'Z').toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</p>
         </div>
-        <span className={cx('px-2.5 py-1 rounded-full text-[11px] font-bold',
+        <span className={cx('px-2 py-2 rounded-full text-caption font-bold',
           cancelled ? 'bg-red-100 text-red-700' :
           o.status === 'ready' ? 'bg-emerald-100 text-emerald-700 animate-pulse' :
           o.status === 'completed' ? 'bg-cafe-200 text-cafe-700' : 'bg-sky-100 text-sky-700')}>
@@ -627,12 +628,12 @@ function OrderCard({ o, t, lang, onRate }) {
 
       {/* status timeline */}
       {!cancelled && (
-        <div className="px-4 pt-3">
+        <div className="px-4 pt-4">
           <div className="flex items-center">
             {STATUS_FLOW.map((s, i) => (
               <React.Fragment key={s}>
                 <div className="flex flex-col items-center relative" style={{ flex: 1 }}>
-                  <span className={cx('h-5 w-5 rounded-full flex items-center justify-center text-[9px] border-2 bg-white',
+                  <span className={cx('h-5 w-5 rounded-full flex items-center justify-center text-caption border-2 bg-white',
                     i < flowIdx ? 'border-emerald-500 bg-emerald-500 text-white' :
                     i === flowIdx ? 'border-gold bg-gold text-cafe-950 animate-pulse' : 'border-cafe-200')}>
                     {i < flowIdx ? '✓' : i === flowIdx ? '●' : ''}
@@ -642,29 +643,29 @@ function OrderCard({ o, t, lang, onRate }) {
               </React.Fragment>
             ))}
           </div>
-          <div className="flex justify-between mt-1">
+          <div className="flex justify-between mt-2">
             {['new', 'preparing', 'ready', 'served', 'completed'].map(s => (
-              <span key={s} className="text-[9px] text-cafe-500 flex-1 text-center">{STATUS_LABEL[s][lang]}</span>
+              <span key={s} className="text-caption text-secondary flex-1 text-center">{STATUS_LABEL[s][lang]}</span>
             ))}
           </div>
         </div>
       )}
-      {cancelled && o.cancelled_reason && <p className="px-4 py-2 text-xs text-red-600 bg-red-50 dark:bg-red-900/20">✕ {o.cancelled_reason}</p>}
+      {cancelled && o.cancelled_reason && <p className="px-4 py-2 text-caption text-red-600 bg-red-50 dark:bg-red-900/20">✕ {o.cancelled_reason}</p>}
 
-      <div className="px-4 py-3 space-y-1">
+      <div className="px-4 py-4 space-y-2">
         {o.items.map(it => (
-          <div key={it.id} className="flex items-center gap-2 text-sm">
-            <span className="font-bold text-cafe-500 text-xs w-6">{it.qty}×</span>
+          <div key={it.id} className="flex items-center gap-2 text-body">
+            <span className="font-bold text-secondary text-caption w-6">{it.qty}×</span>
             <VegMark type={it.food_type} size={10} />
             <span className="flex-1 truncate">{it.dish_name}</span>
-            <span className="text-xs font-medium">{inr(it.total)}</span>
+            <span className="text-caption font-medium">{inr(it.total)}</span>
           </div>
         ))}
-        <div className="flex justify-between pt-2 mt-1 border-t border-cafe-100 dark:border-cafe-800 text-sm font-bold">
+        <div className="flex justify-between pt-2 mt-2 border-t border-cafe-900/10 dark:border-white/10 text-body font-bold">
           <span>{t('total')}</span><span>{inr(o.total)}</span>
         </div>
         {o.status === 'completed' && (
-          <button onClick={onRate} className="w-full mt-2 py-2 rounded-xl border-2 border-gold text-xs font-bold text-cafe-900 hover:bg-gold-soft transition flex items-center justify-center gap-1.5">
+          <button onClick={onRate} className="w-full mt-2 py-2 rounded-xl border-2 border-gold text-caption font-bold text-cafe-900 hover:bg-gold-soft transition flex items-center justify-center gap-2">
             <Star size={13} className="text-gold fill-gold" /> {t('rateOrder')}
           </button>
         )}
@@ -688,9 +689,9 @@ function FeedbackModal({ order, token, t, onClose }) {
   };
   return (
     <Modal open onClose={onClose} title={t('rateOrder')} size="sm"
-      footer={<><ButtonGhost onClick={onClose} /><button onClick={submit} disabled={busy} className="px-4 py-2.5 rounded-xl bg-cafe-800 text-white text-sm font-bold">{t('send')}</button></>}>
+      footer={<><ButtonGhost onClick={onClose} /><button onClick={submit} disabled={busy} className="px-4 py-2 rounded-xl bg-cafe-800 text-white text-body font-bold">{t('send')}</button></>}>
       <div className="text-center py-2">
-        <p className="text-sm text-cafe-500 mb-4">{order.order_number}</p>
+        <p className="text-body text-secondary mb-4">{order.order_number}</p>
         <div className="flex justify-center gap-2 mb-4">
           {[1, 2, 3, 4, 5].map(n => (
             <button key={n} onClick={() => setRating(n)} className="transition transform hover:scale-110">
@@ -699,10 +700,10 @@ function FeedbackModal({ order, token, t, onClose }) {
           ))}
         </div>
         <textarea value={comment} onChange={e => setComment(e.target.value)} rows={3} placeholder="What did you love (or not)?"
-          className="w-full px-3.5 py-2.5 rounded-xl border border-cafe-200 text-sm focus:outline-none focus:ring-2 focus:ring-gold/50" />
+          className="w-full px-4 py-2 rounded-xl border border-cafe-200 text-body focus:outline-none focus:ring-2 focus:ring-gold/50" />
       </div>
     </Modal>
   );
 }
-const ButtonGhost = ({ onClick }) => <button onClick={onClick} className="px-4 py-2.5 rounded-xl border border-cafe-200 text-sm font-medium">Skip</button>;
-const Row = ({ l, v, green }) => <div className="flex justify-between"><span className="text-cafe-500">{l}</span><span className={cx('font-medium', green && 'text-emerald-600')}>{v}</span></div>;
+const ButtonGhost = ({ onClick }) => <button onClick={onClick} className="px-4 py-2 rounded-xl border border-cafe-200 text-body font-medium">Skip</button>;
+const Row = ({ l, v, green }) => <div className="flex justify-between"><span className="text-secondary">{l}</span><span className={cx('font-medium', green && 'text-emerald-600')}>{v}</span></div>;

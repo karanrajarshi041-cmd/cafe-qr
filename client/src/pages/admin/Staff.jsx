@@ -69,33 +69,33 @@ export default function Staff() {
         <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-4">
           {rows.map(s => (
             <Card key={s.id} className="p-4">
-              <div className="flex items-start gap-3">
-                <span className={cx('h-11 w-11 rounded-xl flex items-center justify-center font-bold text-sm shrink-0 text-white',
+              <div className="flex items-start gap-4">
+                <span className={cx('h-11 w-11 rounded-xl flex items-center justify-center font-bold text-body shrink-0 text-white',
                   s.is_active ? 'bg-gradient-to-br from-cafe-700 to-cafe-900' : 'bg-gray-400')}>
                   {s.name.split(' ').map(w => w[0]).slice(0, 2).join('')}
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="font-bold truncate flex items-center gap-1.5">
+                  <p className="font-bold truncate flex items-center gap-2">
                     {s.name}
                     {s.id === me.id && <Badge color="gold">you</Badge>}
                     {!s.is_active && <Badge color="red">inactive</Badge>}
                   </p>
-                  <p className="text-xs text-cafe-500 truncate">{s.email}</p>
-                  <div className="flex items-center gap-1.5 mt-1.5">
+                  <p className="text-caption text-cafe-500 truncate">{s.email}</p>
+                  <div className="flex items-center gap-2 mt-2">
                     <Badge color={ROLE_TONE[s.role] || 'cafe'}>{ROLES.find(r => r[0] === s.role)?.[1] || s.role}</Badge>
                     {s.checked_in_today > 0 && <Badge color="green"><LogIn size={9} />in</Badge>}
                   </div>
                 </div>
-                <button onClick={() => setDetail(s)} className="p-1.5 rounded-lg hover:bg-cafe-100 dark:hover:bg-cafe-900 text-cafe-500" title="Performance"><TrendingUp size={15} /></button>
+                <button onClick={() => setDetail(s)} className="p-2 rounded-lg hover:bg-cafe-100 dark:hover:bg-cafe-900 text-cafe-500" title="Performance"><TrendingUp size={15} /></button>
               </div>
-              <div className="flex items-center justify-between mt-3 pt-3 border-t border-cafe-100 dark:border-cafe-900 text-xs text-cafe-500">
+              <div className="flex items-center justify-between mt-4 pt-4 border-t border-cafe-100 dark:border-cafe-900 text-caption text-cafe-500">
                 <span>{s.orders_today} order(s) today</span>
-                <div className="flex gap-1">
-                  <button onClick={() => setEditing(s)} className="p-1.5 rounded-lg hover:bg-cafe-100 dark:hover:bg-cafe-900 text-cafe-600"><Pencil size={14} /></button>
-                  <button onClick={() => toggleActive(s)} className="p-1.5 rounded-lg hover:bg-cafe-100 dark:hover:bg-cafe-900 text-cafe-600" title={s.is_active ? 'Deactivate' : 'Activate'}>
+                <div className="flex gap-2">
+                  <button onClick={() => setEditing(s)} className="p-2 rounded-lg hover:bg-cafe-100 dark:hover:bg-cafe-900 text-cafe-600"><Pencil size={14} /></button>
+                  <button onClick={() => toggleActive(s)} className="p-2 rounded-lg hover:bg-cafe-100 dark:hover:bg-cafe-900 text-cafe-600" title={s.is_active ? 'Deactivate' : 'Activate'}>
                     {s.is_active ? <UserX size={14} /> : <UserCheck size={14} />}
                   </button>
-                  {s.id !== me.id && <button onClick={() => remove(s)} className="p-1.5 rounded-lg hover:bg-red-50 text-cafe-500 hover:text-red-600"><Trash2 size={14} /></button>}
+                  {s.id !== me.id && <button onClick={() => remove(s)} className="p-2 rounded-lg hover:bg-red-50 text-cafe-500 hover:text-red-600"><Trash2 size={14} /></button>}
                 </div>
               </div>
             </Card>
@@ -151,10 +151,10 @@ function StaffModal({ staff, onClose, onSaved }) {
         </Field>
         <div className="sm:col-span-2">
           <Field label="Role" required hint={ROLES.find(r => r[0] === form.role)?.[2]}>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mt-1">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mt-2">
               {ROLES.map(([id, label]) => (
                 <button key={id} type="button" disabled={!canGrant(id)} onClick={() => set('role', id)}
-                  className={cx('px-3 py-2.5 rounded-xl border-2 text-sm font-medium transition disabled:opacity-35 disabled:cursor-not-allowed',
+                  className={cx('px-4 py-2 rounded-xl border-2 text-body font-medium transition disabled:opacity-35 disabled:cursor-not-allowed',
                     form.role === id ? 'border-gold bg-gold-soft/50 text-cafe-900 dark:text-gold' : 'border-cafe-200 dark:border-cafe-800 text-cafe-600 dark:text-cafe-300')}>
                   {label}
                 </button>
@@ -163,8 +163,8 @@ function StaffModal({ staff, onClose, onSaved }) {
           </Field>
         </div>
       </div>
-      <p className="text-xs text-cafe-500 mt-4 bg-cafe-50 dark:bg-cafe-900/60 p-3 rounded-xl">
-        <ShieldCheck size={12} className="inline mr-1" />
+      <p className="text-caption text-cafe-500 mt-4 bg-cafe-50 dark:bg-cafe-900/60 p-4 rounded-xl">
+        <ShieldCheck size={12} className="inline mr-2" />
         Role-based permissions are enforced on every API endpoint — e.g. kitchen staff cannot take payments, cashiers cannot edit the menu.
       </p>
     </Modal>
@@ -186,30 +186,30 @@ function AttendancePanel({ staff }) {
   };
   return (
     <Card className="overflow-hidden">
-      <table className="w-full text-sm">
-        <thead className="bg-cafe-50 dark:bg-cafe-900/60 text-xs uppercase text-cafe-500 text-left">
-          <tr><th className="p-3">Staff</th><th>Role</th><th>Check-in</th><th>Check-out</th><th className="text-right pr-3">Action</th></tr>
+      <table className="w-full text-body">
+        <thead className="bg-cafe-50 dark:bg-cafe-900/60 text-caption uppercase text-cafe-500 text-left">
+          <tr><th className="p-4">Staff</th><th>Role</th><th>Check-in</th><th>Check-out</th><th className="text-right pr-4">Action</th></tr>
         </thead>
         <tbody>
           {staff.map(s => {
             const a = byUser[s.id];
             return (
               <tr key={s.id} className="border-t border-cafe-100 dark:border-cafe-900">
-                <td className="p-3 font-medium">{s.name}</td>
+                <td className="p-4 font-medium">{s.name}</td>
                 <td><Badge color={ROLE_TONE[s.role] || 'cafe'}>{s.role}</Badge></td>
-                <td className="text-xs text-emerald-700 dark:text-emerald-400">{a?.check_in ? fmtTime(a.check_in) : '—'}</td>
-                <td className="text-xs text-cafe-500">{a?.check_out ? fmtTime(a.check_out) : a?.check_in ? 'on duty' : '—'}</td>
-                <td className="text-right pr-3 space-x-1">
-                  {!a?.check_in && <Button size="sm" variant="success" onClick={() => mark(s, 'in')} className="!py-1 !px-2.5 !text-[11px]">Check in</Button>}
-                  {a?.check_in && !a?.check_out && <Button size="sm" variant="outline" onClick={() => mark(s, 'out')} className="!py-1 !px-2.5 !text-[11px]">Check out</Button>}
-                  {a?.check_out && <span className="text-xs text-cafe-400">done ✓</span>}
+                <td className="text-caption text-emerald-700 dark:text-emerald-400">{a?.check_in ? fmtTime(a.check_in) : '—'}</td>
+                <td className="text-caption text-cafe-500">{a?.check_out ? fmtTime(a.check_out) : a?.check_in ? 'on duty' : '—'}</td>
+                <td className="text-right pr-4 space-x-2">
+                  {!a?.check_in && <Button size="sm" variant="success" onClick={() => mark(s, 'in')} className="!py-2 !px-2 !text-caption">Check in</Button>}
+                  {a?.check_in && !a?.check_out && <Button size="sm" variant="outline" onClick={() => mark(s, 'out')} className="!py-2 !px-2 !text-caption">Check out</Button>}
+                  {a?.check_out && <span className="text-caption text-cafe-400">done ✓</span>}
                 </td>
               </tr>
             );
           })}
         </tbody>
       </table>
-      <p className="text-xs text-cafe-500 p-3 border-t border-cafe-100 dark:border-cafe-900">You can mark your own attendance, or anyone's as owner/manager.</p>
+      <p className="text-caption text-cafe-500 p-4 border-t border-cafe-100 dark:border-cafe-900">You can mark your own attendance, or anyone's as owner/manager.</p>
     </Card>
   );
 }
@@ -226,16 +226,16 @@ function ActivityPanel() {
   if (!rows) return <Spinner full />;
   return (
     <div>
-      <SearchInput value={q} onChange={setQ} placeholder="Search actions…" className="w-full sm:w-72 mb-3" />
+      <SearchInput value={q} onChange={setQ} placeholder="Search actions…" className="w-full sm:w-72 mb-4" />
       <Card className="divide-y divide-cafe-100 dark:divide-cafe-900 max-h-[65vh] overflow-y-auto">
         {rows.map(a => (
-          <div key={a.id} className="p-3 flex items-start gap-3 text-sm">
-            <span className="p-1.5 rounded-lg bg-cafe-100 dark:bg-cafe-900 text-cafe-600 dark:text-cafe-300 shrink-0"><Activity size={13} /></span>
+          <div key={a.id} className="p-4 flex items-start gap-4 text-body">
+            <span className="p-2 rounded-lg bg-cafe-100 dark:bg-cafe-900 text-cafe-600 dark:text-cafe-300 shrink-0"><Activity size={13} /></span>
             <div className="min-w-0 flex-1">
               <p><b>{a.user_name || 'System'}</b> <span className="text-cafe-400">·</span> <span className="font-medium text-cafe-700 dark:text-cafe-200">{a.action}</span></p>
-              <p className="text-xs text-cafe-500 truncate">{a.details}</p>
+              <p className="text-caption text-cafe-500 truncate">{a.details}</p>
             </div>
-            <span className="text-[11px] text-cafe-400 shrink-0">{timeAgo(a.created_at)}</span>
+            <span className="text-caption text-cafe-400 shrink-0">{timeAgo(a.created_at)}</span>
           </div>
         ))}
         {!rows.length && <EmptyState icon={Activity} title="No activity yet" />}
@@ -253,7 +253,7 @@ function PerformanceDrawer({ staff, onClose }) {
     <Drawer open onClose={onClose} title={`Performance · ${staff.name}`}>
       {!data ? <Spinner /> : (
         <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-4">
             <Box label="Orders handled" value={data.stats.orders_handled || 0} />
             <Box label="Revenue driven" value={inr(data.stats.revenue)} />
             <Box label="Completed" value={data.stats.completed || 0} />
@@ -262,15 +262,15 @@ function PerformanceDrawer({ staff, onClose }) {
             <Box label="Reviews" value={data.reviews || 0} />
           </div>
           <div>
-            <p className="text-xs font-bold uppercase tracking-wide text-cafe-500 mb-2">Last 30 days</p>
+            <p className="text-caption font-bold uppercase tracking-wide text-cafe-500 mb-2">Last 30 days</p>
             <Card className="divide-y divide-cafe-100 dark:divide-cafe-900 max-h-72 overflow-y-auto">
               {data.by_day.map(d => (
-                <div key={d.day} className="p-2.5 flex justify-between text-sm">
+                <div key={d.day} className="p-2 flex justify-between text-body">
                   <span className="text-cafe-500">{d.day}</span>
                   <span>{d.orders} orders · <b>{inr(d.revenue)}</b></span>
                 </div>
               ))}
-              {!data.by_day.length && <p className="p-4 text-sm text-cafe-400">No orders in this period.</p>}
+              {!data.by_day.length && <p className="p-4 text-body text-cafe-400">No orders in this period.</p>}
             </Card>
           </div>
         </div>
@@ -279,8 +279,8 @@ function PerformanceDrawer({ staff, onClose }) {
   );
 }
 const Box = ({ label, value }) => (
-  <div className="p-3.5 rounded-xl bg-cafe-50 dark:bg-cafe-900/50">
-    <p className="text-[11px] uppercase font-bold text-cafe-500">{label}</p>
-    <p className="font-display text-lg font-bold">{value}</p>
+  <div className="p-4 rounded-xl bg-cafe-50 dark:bg-cafe-900/50">
+    <p className="text-caption uppercase font-bold text-cafe-500">{label}</p>
+    <p className="font-display text-title font-bold">{value}</p>
   </div>
 );

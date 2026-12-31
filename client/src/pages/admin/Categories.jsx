@@ -56,25 +56,25 @@ export default function Categories() {
           {rows.map((c, i) => (
             <Card key={c.id} className="p-4">
               <div className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-2.5 min-w-0">
+                <div className="flex items-center gap-2 min-w-0">
                   <span className="h-10 w-10 rounded-xl bg-gradient-to-br from-gold to-cafe-600 text-cafe-950 font-display font-bold flex items-center justify-center shrink-0">
                     {c.name[0]}
                   </span>
                   <div className="min-w-0">
                     <p className="font-bold truncate">{c.name}</p>
-                    <p className="text-xs text-cafe-500">{c.dish_count} dish(s) · #{c.sort_order}</p>
+                    <p className="text-caption text-cafe-500">{c.dish_count} dish(s) · #{c.sort_order}</p>
                   </div>
                 </div>
                 <div className="flex gap-0.5 shrink-0">
-                  <button disabled={i === 0} onClick={() => move(c, -1)} className="p-1.5 rounded-lg hover:bg-cafe-100 dark:hover:bg-cafe-900 text-cafe-400 disabled:opacity-30" title="Move up"><GripVertical size={14} className="-rotate-90" /></button>
-                  <button disabled={i === rows.length - 1} onClick={() => move(c, 1)} className="p-1.5 rounded-lg hover:bg-cafe-100 dark:hover:bg-cafe-900 text-cafe-400 disabled:opacity-30" title="Move down"><GripVertical size={14} className="rotate-90" /></button>
-                  <button onClick={() => setEditing(c)} className="p-1.5 rounded-lg hover:bg-cafe-100 dark:hover:bg-cafe-900 text-cafe-600"><Pencil size={14} /></button>
-                  <button onClick={() => remove(c)} className="p-1.5 rounded-lg hover:bg-red-50 text-cafe-500 hover:text-red-600"><Trash2 size={14} /></button>
+                  <button disabled={i === 0} onClick={() => move(c, -1)} className="p-2 rounded-lg hover:bg-cafe-100 dark:hover:bg-cafe-900 text-cafe-400 disabled:opacity-30" title="Move up"><GripVertical size={14} className="-rotate-90" /></button>
+                  <button disabled={i === rows.length - 1} onClick={() => move(c, 1)} className="p-2 rounded-lg hover:bg-cafe-100 dark:hover:bg-cafe-900 text-cafe-400 disabled:opacity-30" title="Move down"><GripVertical size={14} className="rotate-90" /></button>
+                  <button onClick={() => setEditing(c)} className="p-2 rounded-lg hover:bg-cafe-100 dark:hover:bg-cafe-900 text-cafe-600"><Pencil size={14} /></button>
+                  <button onClick={() => remove(c)} className="p-2 rounded-lg hover:bg-red-50 text-cafe-500 hover:text-red-600"><Trash2 size={14} /></button>
                 </div>
               </div>
-              <div className="flex items-center justify-between mt-3 pt-3 border-t border-cafe-100 dark:border-cafe-900">
+              <div className="flex items-center justify-between mt-4 pt-4 border-t border-cafe-100 dark:border-cafe-900">
                 <Badge color={c.is_active ? 'green' : 'gray'}>{c.is_active ? 'Visible on menu' : 'Hidden'}</Badge>
-                <span className="text-[10px] text-cafe-400">/{c.slug}</span>
+                <span className="text-caption text-cafe-400">/{c.slug}</span>
               </div>
             </Card>
           ))}

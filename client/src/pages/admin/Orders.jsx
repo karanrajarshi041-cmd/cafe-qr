@@ -91,7 +91,7 @@ export default function Orders() {
       <PageHeader title="Order Management · Kitchen Display"
         subtitle={history ? 'Completed & cancelled order history' : 'Live orders — updates arrive in real time'}
         actions={<>
-          <button onClick={() => setSound(!sound)} title="Toggle sound" className="p-2.5 rounded-xl border border-cafe-200 dark:border-cafe-800 hover:bg-cafe-50 dark:hover:bg-cafe-900 text-cafe-600 dark:text-cafe-300">
+          <button onClick={() => setSound(!sound)} title="Toggle sound" className="p-2 rounded-xl border border-cafe-200 dark:border-cafe-800 hover:bg-cafe-50 dark:hover:bg-cafe-900 text-cafe-600 dark:text-cafe-300">
             {sound ? <Volume2 size={16} /> : <VolumeX size={16} />}
           </button>
           <Button variant={history ? 'primary' : 'outline'} icon={history ? RefreshCw : History} onClick={() => setHistory(h => !h)}>
@@ -100,14 +100,14 @@ export default function Orders() {
         </>} />
 
       {!history && (
-        <Card className="p-3 mb-4 flex flex-wrap gap-2.5 items-center">
+        <Card className="p-4 mb-4 flex flex-wrap gap-2 items-center">
           <SearchInput value={q} onChange={setQ} placeholder="Search order #, table, customer…" className="w-full sm:w-64" />
           <Select value={typeFilter} onChange={e => setTypeFilter(e.target.value)} className="w-auto">
             <option value="">All types</option><option value="dine_in">Dine-in</option>
             <option value="takeaway">Takeaway</option><option value="delivery">Delivery</option>
           </Select>
           <div className="flex-1" />
-          <div className="flex gap-1.5 flex-wrap">
+          <div className="flex gap-2 flex-wrap">
             {COLUMNS.map(c => (
               <Badge key={c.status} color={c.status === 'new' ? 'blue' : c.status === 'preparing' ? 'amber' : c.status === 'ready' ? 'green' : 'purple'}>
                 {c.title}: {grouped[c.status].length}
@@ -120,20 +120,20 @@ export default function Orders() {
       {loading ? <Spinner full label="Loading orders…" /> : history ? (
         <Card className="overflow-hidden">
           {orders.length ? (
-            <table className="w-full text-sm">
-              <thead className="bg-cafe-50 dark:bg-cafe-900/60 text-xs uppercase text-cafe-500 text-left">
-                <tr><th className="p-3">Order</th><th>Table</th><th>Items</th><th>Total</th><th>Status</th><th>When</th><th>Reason</th></tr>
+            <table className="w-full text-body">
+              <thead className="bg-cafe-50 dark:bg-cafe-900/60 text-caption uppercase text-cafe-500 text-left">
+                <tr><th className="p-4">Order</th><th>Table</th><th>Items</th><th>Total</th><th>Status</th><th>When</th><th>Reason</th></tr>
               </thead>
               <tbody>
                 {orders.map(o => (
                   <tr key={o.id} className="border-t border-cafe-100 dark:border-cafe-900 hover:bg-cafe-50/60 dark:hover:bg-cafe-900/40 cursor-pointer" onClick={() => setDetail(o)}>
-                    <td className="p-3 font-medium">{o.order_number}</td>
+                    <td className="p-4 font-medium">{o.order_number}</td>
                     <td>{o.table_number || o.type}</td>
                     <td className="text-cafe-500 max-w-[260px] truncate">{o.items_summary || `${o.item_count} items`}</td>
                     <td className="font-medium">{inr(o.total)}</td>
                     <td><StatusBadge status={o.status} /></td>
-                    <td className="text-xs text-cafe-500">{timeAgo(o.created_at)}</td>
-                    <td className="text-xs text-red-500 max-w-[160px] truncate">{o.cancelled_reason || '—'}</td>
+                    <td className="text-caption text-cafe-500">{timeAgo(o.created_at)}</td>
+                    <td className="text-caption text-red-500 max-w-[160px] truncate">{o.cancelled_reason || '—'}</td>
                   </tr>
                 ))}
               </tbody>
@@ -141,22 +141,22 @@ export default function Orders() {
           ) : <EmptyState icon={History} title="No history yet" />}
         </Card>
       ) : (
-        <div className="grid md:grid-cols-3 xl:grid-cols-5 gap-3 items-start">
+        <div className="grid md:grid-cols-3 xl:grid-cols-5 gap-4 items-start">
           {COLUMNS.map(col => (
             <div key={col.status} className="min-w-0">
-              <div className={cx('flex items-center justify-between px-1 mb-2')}>
-                <p className="font-bold text-sm flex items-center gap-2">
+              <div className={cx('flex items-center justify-between px-2 mb-2')}>
+                <p className="font-bold text-body flex items-center gap-2">
                   <span className={cx('h-2 w-2 rounded-full', col.tone)} />{col.title}
                 </p>
                 <Badge color="gray">{grouped[col.status].length}</Badge>
               </div>
-              <div className="space-y-3">
+              <div className="space-y-4">
                 {grouped[col.status].map(o => (
                   <OrderCard key={o.id} o={o} now={now} onAdvance={advance} onCancel={() => setCancelFor(o)}
                     onAssign={() => setAssignFor(o)} onDetail={() => setDetail(o)} />
                 ))}
                 {!grouped[col.status].length && (
-                  <div className="border border-dashed border-cafe-200 dark:border-cafe-800 rounded-2xl py-8 text-center text-xs text-cafe-400">
+                  <div className="border border-dashed border-cafe-200 dark:border-cafe-800 rounded-2xl py-8 text-center text-caption text-cafe-400">
                     {col.status === 'new' ? 'No new orders' : 'Empty'}
                   </div>
                 )}
@@ -173,9 +173,9 @@ export default function Orders() {
           <div className="space-y-2">
             {waiters.map(w => (
               <button key={w.id} onClick={() => assign(w.id)}
-                className="w-full flex items-center gap-3 p-3 rounded-xl border border-cafe-200 dark:border-cafe-800 hover:border-gold hover:bg-gold-soft/30 transition text-left">
-                <span className="h-9 w-9 rounded-full bg-cafe-800 text-gold flex items-center justify-center text-xs font-bold">{w.name.split(' ').map(x => x[0]).join('')}</span>
-                <span><span className="block font-medium text-sm">{w.name}</span><span className="text-xs text-cafe-500 capitalize">{w.role}</span></span>
+                className="w-full flex items-center gap-4 p-4 rounded-xl border border-cafe-200 dark:border-cafe-800 hover:border-gold hover:bg-gold-soft/30 transition text-left">
+                <span className="h-9 w-9 rounded-full bg-cafe-800 text-gold flex items-center justify-center text-caption font-bold">{w.name.split(' ').map(x => x[0]).join('')}</span>
+                <span><span className="block font-medium text-body">{w.name}</span><span className="text-caption text-cafe-500 capitalize">{w.role}</span></span>
               </button>
             ))}
             {!waiters.length && <EmptyState icon={UserPlus} title="No waiters found" />}
@@ -195,39 +195,39 @@ function OrderCard({ o, now, onAdvance, onCancel, onAssign, onDetail }) {
   const mins = minsSince(o.created_at, now);
   const late = mins > (o.items_summary?.length > 3 ? 40 : 25);
   return (
-    <Card className={cx('p-3.5 border-t-[3px] animate-fade-in', late ? 'border-t-red-500' : 'border-t-cafe-300 dark:border-t-cafe-700')}>
+    <Card className={cx('p-4 border-t-[3px] animate-fade-in', late ? 'border-t-red-500' : 'border-t-cafe-300 dark:border-t-cafe-700')}>
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <p className="font-bold text-sm flex items-center gap-1.5">
+          <p className="font-bold text-body flex items-center gap-2">
             {o.order_number}
             {o.type !== 'dine_in' && <Badge color={o.type === 'delivery' ? 'purple' : 'amber'}>{o.type}</Badge>}
           </p>
-          <p className="text-xs text-cafe-500 flex items-center gap-1 mt-0.5">
+          <p className="text-caption text-cafe-500 flex items-center gap-2 mt-0.5">
             <Clock size={11} className={late ? 'text-red-500' : ''} />
             <span className={late ? 'text-red-600 font-bold' : ''}>{mins}m ago</span>
             {o.item_count > 0 && <>· {o.total_qty} items</>}
           </p>
         </div>
-        <span className="text-xs font-bold bg-cafe-100 dark:bg-cafe-900 px-2 py-1 rounded-lg">{o.table_number || '—'}</span>
+        <span className="text-caption font-bold bg-cafe-100 dark:bg-cafe-900 px-2 py-2 rounded-lg">{o.table_number || '—'}</span>
       </div>
 
-      <div className="mt-2.5 space-y-1.5">
+      <div className="mt-2 space-y-2">
         {(o.items_summary || '').split(', ').filter(Boolean).slice(0, 5).map((it, i) => (
-          <p key={i} className="text-xs text-cafe-700 dark:text-cafe-200 flex gap-1.5">
+          <p key={i} className="text-caption text-cafe-700 dark:text-cafe-200 flex gap-2">
             <span className="text-gold font-bold">•</span><span className="truncate">{it}</span>
           </p>
         ))}
-        {o.item_count > 5 && <p className="text-[10px] text-cafe-400 pl-3">+{o.item_count - 5} more…</p>}
+        {o.item_count > 5 && <p className="text-caption text-cafe-400 pl-4">+{o.item_count - 5} more…</p>}
       </div>
 
-      <div className="flex items-center justify-between mt-3 pt-2.5 border-t border-cafe-100 dark:border-cafe-900">
-        <span className="font-bold text-sm">{inr(o.total)}</span>
-        <div className="flex gap-1">
-          <button onClick={onDetail} title="Details" className="p-1.5 rounded-lg hover:bg-cafe-100 dark:hover:bg-cafe-900 text-cafe-500"><StickyNote size={14} /></button>
-          {o.status === 'new' && <button onClick={onAssign} title="Assign waiter" className="p-1.5 rounded-lg hover:bg-cafe-100 dark:hover:bg-cafe-900 text-cafe-500"><UserPlus size={14} /></button>}
-          {!['served'].includes(o.status) && <button onClick={onCancel} title="Cancel order" className="p-1.5 rounded-lg hover:bg-red-50 text-cafe-500 hover:text-red-600"><Ban size={14} /></button>}
+      <div className="flex items-center justify-between mt-4 pt-2 border-t border-cafe-100 dark:border-cafe-900">
+        <span className="font-bold text-body">{inr(o.total)}</span>
+        <div className="flex gap-2">
+          <button onClick={onDetail} title="Details" className="p-2 rounded-lg hover:bg-cafe-100 dark:hover:bg-cafe-900 text-cafe-500"><StickyNote size={14} /></button>
+          {o.status === 'new' && <button onClick={onAssign} title="Assign waiter" className="p-2 rounded-lg hover:bg-cafe-100 dark:hover:bg-cafe-900 text-cafe-500"><UserPlus size={14} /></button>}
+          {!['served'].includes(o.status) && <button onClick={onCancel} title="Cancel order" className="p-2 rounded-lg hover:bg-red-50 text-cafe-500 hover:text-red-600"><Ban size={14} /></button>}
           {act && (
-            <Button size="sm" variant={act.variant} onClick={() => onAdvance(o)} className="!py-1.5 !px-2.5 !text-[11px]">
+            <Button size="sm" variant={act.variant} onClick={() => onAdvance(o)} className="!py-2 !px-2 !text-caption">
               <act.icon size={12} />{act.label}
             </Button>
           )}
@@ -249,7 +249,7 @@ function CancelModal({ order, onClose, onConfirm }) {
     <Modal open onClose={onClose} title={`Cancel ${order.order_number}`} size="sm"
       footer={<><Button variant="ghost" onClick={onClose}>Keep Order</Button>
         <Button variant="danger" loading={busy} disabled={!reason.trim()} onClick={submit}>Cancel Order</Button></>}>
-      <p className="text-sm text-cafe-500 mb-3">Cancelling requires a reason — it is logged and shown in reports.</p>
+      <p className="text-body text-cafe-500 mb-4">Cancelling requires a reason — it is logged and shown in reports.</p>
       <Field label="Reason" required>
         <Textarea value={reason} onChange={e => setReason(e.target.value)} placeholder="e.g. Customer changed their mind" />
       </Field>
@@ -281,31 +281,31 @@ function OrderDetail({ order, onClose, onChanged }) {
         <div className="flex flex-wrap items-center gap-2">
           <StatusBadge status={o.status} />
           <Badge color="cafe">{o.table_number ? `Table ${o.table_number}` : o.type}</Badge>
-          <span className="text-xs text-cafe-500">{fmtTime(o.created_at)} · {timeAgo(o.created_at)}</span>
+          <span className="text-caption text-cafe-500">{fmtTime(o.created_at)} · {timeAgo(o.created_at)}</span>
         </div>
         {(o.customer_name || o.customer_phone) && (
-          <p className="text-sm text-cafe-600 dark:text-cafe-300">👤 {o.customer_name || 'Guest'} {o.customer_phone && <span className="text-cafe-400">· {o.customer_phone}</span>}</p>
+          <p className="text-body text-cafe-600 dark:text-cafe-300">👤 {o.customer_name || 'Guest'} {o.customer_phone && <span className="text-cafe-400">· {o.customer_phone}</span>}</p>
         )}
 
         <div className="rounded-2xl border border-cafe-100 dark:border-cafe-900 divide-y divide-cafe-100 dark:divide-cafe-900">
           {(full?.items || []).map(it => (
-            <div key={it.id} className="p-3 flex gap-3">
-              <span className="h-8 min-w-[32px] rounded-lg bg-cafe-100 dark:bg-cafe-900 text-xs font-bold flex items-center justify-center">×{it.qty}</span>
+            <div key={it.id} className="p-4 flex gap-4">
+              <span className="h-8 min-w-[32px] rounded-lg bg-cafe-100 dark:bg-cafe-900 text-caption font-bold flex items-center justify-center">×{it.qty}</span>
               <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium flex items-center gap-1.5"><VegMark type={it.food_type} size={11} />{it.dish_name}</p>
-                {it.size && <p className="text-xs text-cafe-500">Size: {it.size}</p>}
-                {it.addons && it.addons !== '[]' && (() => { try { const a = JSON.parse(it.addons); return a.length ? <p className="text-xs text-cafe-500">+ {a.map(x => x.name).join(', ')}</p> : null; } catch { return null; } })()}
-                {it.notes && <p className="text-xs text-amber-700 dark:text-amber-400 mt-0.5 flex gap-1"><StickyNote size={11} className="mt-0.5 shrink-0" />{it.notes}</p>}
+                <p className="text-body font-medium flex items-center gap-2"><VegMark type={it.food_type} size={11} />{it.dish_name}</p>
+                {it.size && <p className="text-caption text-cafe-500">Size: {it.size}</p>}
+                {it.addons && it.addons !== '[]' && (() => { try { const a = JSON.parse(it.addons); return a.length ? <p className="text-caption text-cafe-500">+ {a.map(x => x.name).join(', ')}</p> : null; } catch { return null; } })()}
+                {it.notes && <p className="text-caption text-amber-700 dark:text-amber-400 mt-0.5 flex gap-2"><StickyNote size={11} className="mt-0.5 shrink-0" />{it.notes}</p>}
               </div>
-              <span className="text-sm font-bold">{inr(it.total)}</span>
+              <span className="text-body font-bold">{inr(it.total)}</span>
             </div>
           ))}
-          {!full?.items?.length && <p className="p-4 text-sm text-cafe-400">Loading items…</p>}
+          {!full?.items?.length && <p className="p-4 text-body text-cafe-400">Loading items…</p>}
         </div>
 
-        {full?.notes && <p className="text-sm bg-amber-50 dark:bg-amber-900/20 text-amber-800 dark:text-amber-300 p-3 rounded-xl flex gap-2"><Bell size={14} className="mt-0.5 shrink-0" />{full.notes}</p>}
+        {full?.notes && <p className="text-body bg-amber-50 dark:bg-amber-900/20 text-amber-800 dark:text-amber-300 p-4 rounded-xl flex gap-2"><Bell size={14} className="mt-0.5 shrink-0" />{full.notes}</p>}
 
-        <div className="text-sm space-y-1 bg-cafe-50 dark:bg-cafe-900/50 p-3.5 rounded-xl">
+        <div className="text-body space-y-2 bg-cafe-50 dark:bg-cafe-900/50 p-4 rounded-xl">
           <Row label="Subtotal" value={inr(o.subtotal)} />
           {Number(o.discount) > 0 && <Row label="Discount (happy hour)" value={`-${inr(o.discount)}`} green />}
           <Row label="GST" value={inr(o.tax)} />
@@ -326,7 +326,7 @@ function OrderDetail({ order, onClose, onChanged }) {
             <Button variant="outline" onClick={() => changeStatus('cancelled', 'Cancelled from order detail')}>Cancel</Button>
           )}
         </div>
-        {full?.cancelled_reason && <p className="text-xs text-red-500">Cancelled: {full.cancelled_reason}</p>}
+        {full?.cancelled_reason && <p className="text-caption text-red-500">Cancelled: {full.cancelled_reason}</p>}
       </div>
     </Drawer>
   );

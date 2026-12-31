@@ -30,8 +30,8 @@ export function ToastProvider({ children }) {
       {children}
       <div className="fixed z-[100] bottom-4 left-1/2 -translate-x-1/2 flex flex-col gap-2 items-center w-[92vw] max-w-md pointer-events-none">
         {toasts.map(t => (
-          <div key={t.id} className={`pointer-events-auto animate-slide-up text-white px-4 py-2.5 rounded-xl shadow-pop text-sm font-medium flex items-center gap-2 ${colors[t.type]}`}>
-            <span className="text-base leading-none">{icons[t.type]}</span>
+          <div key={t.id} className={`pointer-events-auto animate-slide-up text-white px-4 py-2 rounded-xl shadow-pop text-body font-medium flex items-center gap-2 ${colors[t.type]}`}>
+            <span className="text-body leading-none">{icons[t.type]}</span>
             <span>{t.message}</span>
           </div>
         ))}
@@ -96,22 +96,22 @@ export function ConfirmProvider({ children }) {
     <ConfirmCtx.Provider value={confirm}>
       {children}
       {state && (
-        <div className="fixed inset-0 z-[90] bg-black/50 flex items-center justify-center p-4 animate-fade-in" onClick={() => close(false)}>
-          <div className="bg-white dark:bg-cafe-950 rounded-2xl shadow-pop max-w-sm w-full p-5 animate-pop-in" onClick={e => e.stopPropagation()}>
-            <h3 className="font-display text-lg font-bold text-cafe-950 dark:text-cafe-100">{state.title}</h3>
-            <p className="text-sm text-cafe-800/80 dark:text-cafe-200/70 mt-2 whitespace-pre-line">{state.message}</p>
-            <div className="flex justify-end gap-2 mt-5">
-              <button onClick={() => close(false)} className="px-4 py-2 text-sm rounded-lg border border-cafe-200 dark:border-cafe-800 text-cafe-800 dark:text-cafe-200 hover:bg-cafe-50 dark:hover:bg-cafe-900 transition">Cancel</button>
+        <div className="fixed inset-0 z-[90] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in" onClick={() => close(false)}>
+          <div className="bg-white/85 dark:bg-cafe-950/80 backdrop-blur-2xl border border-white/70 dark:border-white/10 rounded-2xl shadow-glass-3 max-w-sm w-full p-6 animate-pop-in" onClick={e => e.stopPropagation()}>
+            <h3 className="font-display text-title font-bold text-cafe-950 dark:text-cafe-100">{state.title}</h3>
+            <p className="text-body text-secondary mt-2 whitespace-pre-line">{state.message}</p>
+            <div className="flex justify-end gap-2 mt-6">
+              <button onClick={() => close(false)} className="px-4 py-2 text-body rounded-lg border border-cafe-200 dark:border-cafe-800 text-cafe-800 dark:text-cafe-200 hover:bg-cafe-50 dark:hover:bg-cafe-900 transition">Cancel</button>
               {state.danger ? (
                 <HoldButton
                   onConfirm={() => close(true)}
                   duration={900}
-                  className="px-4 py-2 text-sm rounded-lg"
+                  className="px-4 py-2 text-body rounded-lg"
                 >
                   {state.confirmText || 'Hold to confirm'}
                 </HoldButton>
               ) : (
-                <button onClick={() => close(true)} className="px-4 py-2 text-sm rounded-lg text-white font-medium transition bg-cafe-800 hover:bg-cafe-900">
+                <button onClick={() => close(true)} className="px-4 py-2 text-body rounded-lg text-white font-medium transition bg-cafe-800 hover:bg-cafe-900">
                   {state.confirmText || 'Confirm'}
                 </button>
               )}
