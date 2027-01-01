@@ -6,6 +6,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const net = require('node:net');
 const { spawn, spawnSync } = require('node:child_process');
@@ -57,11 +59,17 @@ test('production without credentials fails fast with an actionable message', () 
   assert.match(res.stderr, /CAFE_LOCAL_DB=1/);
 });
 
-test('CAFE_LOCAL_DB=1 boots in production and serves the app without credentials', async () => {
+test('CAFE_LOCAL_DB=1 boots in production and serves the app without credentials', async (t) => {
   const port = await freePort();
+  // The server CI job does not build client/dist. Provide a minimal fixture so
+  // this test checks static serving without depending on a client build.
+  const clientDist = fs.mkdtempSync(path.join(os.tmpdir(), 'cafe-qr-client-'));
+  fs.writeFileSync(path.join(clientDist, 'index.html'), '<!doctype html><div id="root"></div>');
+  t.after(() => fs.rmSync(clientDist, { recursive: true, force: true }));
+
   const child = spawn(process.execPath, ['src/index.js'], {
     cwd,
-    env: { ...cleanEnv, CAFE_LOCAL_DB: '1', PORT: String(port) },
+    env: { ...cleanEnv, CAFE_LOCAL_DB: '1', CLIENT_DIST: clientDist, PORT: String(port) },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let logs = '';
