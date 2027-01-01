@@ -172,11 +172,44 @@ io.use(async (socket, next) => {
   next();
 });
 
+/** Put a staff socket into the room and tell it the current unread count. */
+function joinStaffRoom(socket) {
+  socket.join('staff');
+  unreadCount().then((count) => socket.emit('notification:count', { count })).catch(() => {});
+}
+
 io.on('connection', (socket) => {
-  if (socket.data.user) {
-    socket.join('staff');
-    unreadCount().then((count) => socket.emit('notification:count', { count })).catch(() => {});
-  }
+  if (socket.data.user) joinStaffRoom(socket);
+
+  /**
+   * Explicit (re-)authentication of a LIVE socket, emitted by the client's
+   * refreshSocketAuth() after login / logout / account switch.
+   *
+   * The handshake middleware above only runs when the connection is CREATED,
+   * but the SPA opens its socket singleton on page load — before anyone has
+   * signed in. Updating socket.auth alone never re-runs it, so a signed-in
+   * staff member stayed anonymous on the wire: no 'staff' room seat, and the
+   * KDS received none of the new-order notifications.
+   */
+  socket.on('authenticate', async (token, ack) => {
+    const done = (result) => { if (typeof ack === 'function') ack(result); };
+    try {
+      if (typeof token !== 'string' || !token) throw new Error('no token');
+      const payload = jwt.verify(token, JWT_SECRET);
+      const user = await getCachedUser(payload.id);
+      if (!user || !user.is_active) throw new Error('inactive user');
+      // Switching accounts on the same connection must not keep the old seat.
+      if (socket.data.user && Number(socket.data.user.id) !== Number(user.id)) socket.leave('staff');
+      socket.data.user = { id: user.id, name: user.name, role: user.role };
+      joinStaffRoom(socket);
+      done({ ok: true, user: socket.data.user });
+    } catch (_) {
+      // Missing/expired/revoked token (e.g. after logout): drop the seat.
+      socket.data.user = null;
+      socket.leave('staff');
+      done({ ok: false });
+    }
+  });
 
   socket.on('subscribe:table', async ({ token } = {}) => {
     try {
