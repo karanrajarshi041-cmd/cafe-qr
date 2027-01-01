@@ -7,6 +7,7 @@ const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const store = require('./store');
 const cache = require('./cache');
+const { isLocalMode } = require('./firebase');
 
 /**
  * JWT signing key.
@@ -25,6 +26,10 @@ function resolveJwtSecret() {
       console.warn('[auth] JWT_SECRET is shorter than 16 characters — use `openssl rand -hex 32`.');
     }
     return fromEnv;
+  }
+  if (isLocalMode) {
+    console.warn('[auth] Local in-memory demo mode — using a random per-process JWT_SECRET.');
+    return crypto.randomBytes(48).toString('hex');
   }
   if (process.env.NODE_ENV === 'production') {
     throw new Error(

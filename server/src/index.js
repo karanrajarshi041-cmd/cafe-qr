@@ -18,7 +18,7 @@ const store = require('./store');
 const { JWT_SECRET, optionalAuth, getCachedUser } = require('./auth');
 const { setIO, unreadCount, getOrder } = require('./util');
 const { describeDatabaseError } = require('./dbErrors');
-const { probeFirestore } = require('./firebase');
+const { probeFirestore, isLocalMode } = require('./firebase');
 const { maybeCleanDemoData } = require('./cleanDemoData');
 
 const PORT = Number(process.env.PORT) || 3001;
@@ -74,7 +74,7 @@ app.use('/uploads', express.static(UPLOAD_DIR, { maxAge: '7d', immutable: true }
  *                                        "database/credentials are broken".
  */
 app.get('/api/health', async (req, res) => {
-  const payload = { ok: true, time: new Date().toISOString() };
+  const payload = { ok: true, time: new Date().toISOString(), mode: isLocalMode ? 'local-demo' : 'firestore' };
   if (req.query.db === undefined) return res.json(payload);
   const result = await probeFirestore();
   if (result.ok) return res.json({ ...payload, db: { ok: true, ms: result.ms } });
@@ -201,7 +201,9 @@ if (require.main === module) {
     console.log(`\n  ☕ Cafe QR server running → open in your browser: http://localhost:${PORT}`);
     console.log(`  → API:        http://localhost:${PORT}/api/health`);
     console.log(`  → Frontend:   ${hasClient ? `served from ${CLIENT_DIST}` : 'not built (run npm run build in client/)'}`);
-    console.log(`  → Database:   Cloud Firestore (project: ${process.env.FIREBASE_PROJECT_ID || '(from service account)'})\n`);
+    console.log(`  → Database:   ${isLocalMode
+      ? 'LOCAL IN-MEMORY DEMO (data is lost on restart; set Firebase credentials for real data)'
+      : `Cloud Firestore (project: ${process.env.FIREBASE_PROJECT_ID || '(from service account)'})`}\n`);
 
     // Remove the original seeded demo dataset once on first boot, so the
     // deployed site never keeps fictional staff accounts, menus or orders.

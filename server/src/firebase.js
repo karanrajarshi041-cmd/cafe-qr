@@ -1,8 +1,5 @@
 const fs = require('fs');
 const path = require('path');
-const { initializeApp, applicationDefault, cert } = require('firebase-admin/app');
-const { getFirestore, FieldValue, Timestamp } = require('firebase-admin/firestore');
-const { getStorage } = require('firebase-admin/storage');
 
 /**
  * Firebase Admin credentials — supports every way this app is actually run:
@@ -23,6 +20,14 @@ const { getStorage } = require('firebase-admin/storage');
  *     account, `gcloud auth application-default login`, Firestore emulator).
  *
  * Priority is 1 → 2 → 3 → 4 → 5. No secret is ever logged.
+ *
+ * If NO credentials are found:
+ *  - production: fail fast with an actionable error (a misconfigured host
+ *    must not silently run on an empty in-memory database), UNLESS
+ *    CAFE_LOCAL_DB=1 is explicitly set for a credential-free preview.
+ *  - development / unspecified: fall back to the in-memory local database so
+ *    `npm start` works out of the box instead of crashing at require time
+ *    (which behind a reverse proxy surfaces as "502 Bad Gateway").
  */
 
 function parseServiceAccount(raw) {
@@ -130,71 +135,113 @@ function resolveServiceAccount() {
 }
 
 const useEmulator = Boolean(process.env.FIRESTORE_EMULATOR_HOST);
-const { serviceAccount, source, badCredential } = useEmulator
-  ? { serviceAccount: null, source: 'Firestore emulator (no credentials needed)', badCredential: null }
-  : resolveServiceAccount();
+const forceLocal = /^(1|true|yes|on)$/i.test(String(process.env.CAFE_LOCAL_DB || '').trim());
+
+let isLocalMode = forceLocal;
+let serviceAccount = null;
+let source = '';
+let badCredential = null;
+
+if (!isLocalMode) {
+  const resolved = useEmulator
+    ? { serviceAccount: null, source: 'Firestore emulator (no credentials needed)', badCredential: null }
+    : resolveServiceAccount();
+  serviceAccount = resolved.serviceAccount;
+  source = resolved.source;
+  badCredential = resolved.badCredential || null;
+}
 
 // Project id: explicit env wins, else the key's project, else (Cloud Run) ADC's.
 if (!process.env.FIREBASE_PROJECT_ID && serviceAccount && serviceAccount.project_id) {
   process.env.FIREBASE_PROJECT_ID = serviceAccount.project_id;
 }
-const projectId = process.env.FIREBASE_PROJECT_ID || (useEmulator ? 'cafe-qr-local' : undefined);
+const projectId = process.env.FIREBASE_PROJECT_ID || (useEmulator || isLocalMode ? 'cafe-qr-local' : undefined);
 
 // Storage bucket: explicit env wins, else the conventional
 // `<project>.firebasestorage.app` bucket for this project.
-if (!process.env.FIREBASE_STORAGE_BUCKET && projectId && !useEmulator) {
+if (!process.env.FIREBASE_STORAGE_BUCKET && projectId && !useEmulator && !isLocalMode) {
   process.env.FIREBASE_STORAGE_BUCKET = `${projectId}.firebasestorage.app`;
 }
 
 if (!serviceAccount && !useEmulator && !projectId) {
-  // Fail fast with an actionable message instead of booting "fine" and
-  // failing on the first login / order request. (Values are never printed.)
-  throw new Error(
-    'Firebase credentials not found. Set one of: ' +
-    'GOOGLE_APPLICATION_CREDENTIALS_JSON (service-account JSON pasted as one env var on Render), ' +
-    'GOOGLE_APPLICATION_CREDENTIALS (path to a key file, e.g. /etc/secrets/firebase-admin.json), ' +
-    'or place the key at server/secrets/firebase-admin.json for local dev. ' +
-    'See DEPLOY-FREE.md → "Option A — Render".'
-  );
+  // Fail fast in production with an actionable message instead of booting
+  // "fine" and failing on the first login / order request — or getting killed
+  // by the process manager and showing a 502 Bad Gateway at the proxy.
+  // In local development, an empty in-memory DB is a better default than a
+  // crash; in production, CAFE_LOCAL_DB=1 opts into it explicitly.
+  const hint = 'Set GOOGLE_APPLICATION_CREDENTIALS_JSON (service-account JSON pasted as one env var on Render), '
+    + 'GOOGLE_APPLICATION_CREDENTIALS (path to a key file, e.g. /etc/secrets/firebase-admin.json), '
+    + 'or place the key at server/secrets/firebase-admin.json for local dev. '
+    + 'See DEPLOY-FREE.md → "Option A — Render". For a credential-free preview, set CAFE_LOCAL_DB=1.';
+  if (process.env.NODE_ENV === 'production') throw new Error(`Firebase credentials not found. ${hint}`);
+  console.warn(`\n⚠️  [firebase] Firebase credentials not found — using the in-memory local database.\n   ${hint}\n`);
+  isLocalMode = true;
 }
 
-initializeApp({
-  credential: useEmulator ? undefined
-    : serviceAccount
-      ? cert({
-          projectId: serviceAccount.project_id || projectId,
-          clientEmail: serviceAccount.client_email,
-          privateKey: serviceAccount.private_key,
-        })
-      : applicationDefault(),
-  projectId,
-  storageBucket: process.env.FIREBASE_STORAGE_BUCKET || undefined,
-});
-
-console.log(`[firebase] credentials: ${source}${projectId ? ` (project: ${projectId})` : ''}`);
-
-const db = getFirestore();
-
+let db;
 let bucket = null;
-try {
-  bucket = getStorage().bucket();
-} catch (_) {
-  bucket = null;
-}
+let FieldValue;
+let Timestamp;
+let probeFirestore;
 
-/**
- * Cheap, safe round-trip used at boot and by GET /api/health?db=1: proves the
- * credentials, project and database actually work. Without this a broken key
- * looks exactly like a healthy deployment until someone tries to log in.
- */
-async function probeFirestore() {
-  const started = Date.now();
+if (isLocalMode) {
+  const { FakeDb } = require('./localFirestore');
+
+  db = new FakeDb();
+  // Minimal stand-ins: src/store.js never uses these, but keeping them on the
+  // export avoids breaking any module that destructures them.
+  FieldValue = { serverTimestamp: () => new Date().toISOString() };
+  Timestamp = { fromDate: (d) => d, now: () => new Date() };
+  probeFirestore = async () => ({ ok: true, ms: 0 });
+  source = 'local in-memory database (CAFE_LOCAL_DB / no credentials)';
+  console.warn(
+    `[firebase] mode: LOCAL IN-MEMORY DB (${source}) — data is NOT persisted across restarts. `
+    + 'Set Firebase credentials for a real deployment.'
+  );
+} else {
+  const { initializeApp, applicationDefault, cert } = require('firebase-admin/app');
+  const { getFirestore, FieldValue: AdminFieldValue, Timestamp: AdminTimestamp } = require('firebase-admin/firestore');
+  const { getStorage } = require('firebase-admin/storage');
+  FieldValue = AdminFieldValue;
+  Timestamp = AdminTimestamp;
+
+  initializeApp({
+    credential: useEmulator ? undefined
+      : serviceAccount
+        ? cert({
+            projectId: serviceAccount.project_id || projectId,
+            clientEmail: serviceAccount.client_email,
+            privateKey: serviceAccount.private_key,
+          })
+        : applicationDefault(),
+    projectId,
+    storageBucket: process.env.FIREBASE_STORAGE_BUCKET || undefined,
+  });
+
+  console.log(`[firebase] credentials: ${source}${projectId ? ` (project: ${projectId})` : ''}`);
+
+  db = getFirestore();
+
   try {
-    await db.collection('counters').limit(1).get();
-    return { ok: true, ms: Date.now() - started };
-  } catch (error) {
-    return { ok: false, ms: Date.now() - started, error };
+    bucket = getStorage().bucket();
+  } catch (_) {
+    bucket = null;
   }
+
+  /**
+   * Cheap, safe round-trip used at boot and by GET /api/health?db=1: proves the
+   * credentials, project and database actually work. Without this a broken key
+   * looks exactly like a healthy deployment until someone tries to log in.
+   */
+  probeFirestore = async () => {
+    const started = Date.now();
+    try {
+      await db.collection('counters').limit(1).get();
+      return { ok: true, ms: Date.now() - started };
+    } catch (error) {
+      return { ok: false, ms: Date.now() - started, error };
+    }
+  };
 }
 
-module.exports = { db, bucket, FieldValue, Timestamp, probeFirestore, credentialSource: source, badCredential };
+module.exports = { db, bucket, FieldValue, Timestamp, probeFirestore, credentialSource: source, isLocalMode, badCredential };

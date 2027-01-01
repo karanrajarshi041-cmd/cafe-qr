@@ -162,6 +162,8 @@ npm start               # → http://localhost:3001
 
 Open **http://localhost:3001** — on a fresh database the sign-in screen asks you to create your own Super Admin account (name, email, password). No demo accounts or default passwords exist. Then add your categories, dishes, tables and other staff from the dashboard.
 
+> **No Firebase key yet?** In development the server automatically falls back to an in-memory database instead of crashing (which behind a reverse proxy shows as `502 Bad Gateway`). In production you can opt into the same credential-free preview with `CAFE_LOCAL_DB=1 npm start`. That mode prints a loud warning, uses a random per-process `JWT_SECRET`, and **does not persist data across restarts** — never use it for a real cafe. `/api/health` reports `"mode": "local-demo"` in this mode and `"mode": "firestore"` with real credentials.
+
 ### Development mode (hot reload)
 
 ```bash
@@ -287,6 +289,8 @@ curl -s https://cafe-qr-wdwv.onrender.com/api/health
 curl -s https://cafe-qr-wdwv.onrender.com/api/health?db=1
 cd server && PUBLIC_URL=https://cafe-qr-wdwv.onrender.com npm run doctor   # same, pretty-printed
 ```
+
+**`502 Bad Gateway` / site won't open.** The proxy cannot reach the server process: check the host logs for `Firebase credentials not found` or `JWT_SECRET is not set` (both make `src/index.js` exit immediately in production), or a failed build (`vite: not found` → install client devDependencies with `--include=dev`). On Render free tier, an idle instance can also return 502 on its first wake-up — retry in ~50 s. Run `cd server && PUBLIC_URL=https://<your-url> npm run doctor` to check liveness + database from your machine.
 
 **Troubleshooting a failing request.** Errors caused by Firestore are no longer
 reported as a generic `Internal server error`: the API answers with the gRPC
