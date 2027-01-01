@@ -199,6 +199,8 @@ Copy `.env.example` → `server/.env`:
 | `CORS_ORIGIN` | *(unset = same-origin only)* | Comma-separated origins allowed to call the API from another site. The SPA is served from the same origin, so leave it empty unless you host the UI elsewhere |
 | `APP_TIMEZONE` | `Asia/Kolkata` | Cafe-local time for happy hour and daily reports (sets `TZ` unless `TZ` is already set) |
 | `LOGIN_RATE_LIMIT` | `20` | Failed-or-successful sign-in attempts allowed per client IP per 15 minutes |
+| `PUBLIC_ORDER_RATE_LIMIT` | `30` | Orders (`POST /api/public/orders`) allowed per client IP per window. Generous because a cafe's customers usually share one Wi-Fi IP |
+| `PUBLIC_ORDER_RATE_WINDOW_MIN` | `10` | Length of the public order rate-limit window, in minutes |
 | `VITE_API_TARGET` | `http://localhost:3001` | Client dev server only: where `/api` and `/socket.io` are proxied |
 | `FIREBASE_PROJECT_ID` | from key file | Firestore project (`cafe-qr-30237`) |
 | `GOOGLE_APPLICATION_CREDENTIALS` | `server/secrets/firebase-admin.json` | Service-account key **file path** (local dev; on Render use a Secret File, e.g. `/etc/secrets/firebase-admin.json`). A raw JSON string here is also accepted |
@@ -376,7 +378,7 @@ gcloud run deploy cafe-qr --source . --region $REGION --port 3001 \
 ## Security highlights
 
 * bcrypt password hashing (cost 10) · JWT bearer auth · role gate on **every** mutating endpoint · server-side pricing/validation
-* Content-Security-Policy (`script-src 'self'`, no `unsafe-eval`) · cross-origin access off unless `CORS_ORIGIN` is set · sign-in rate limit (`LOGIN_RATE_LIMIT`)
+* Content-Security-Policy (`script-src 'self'`, no `unsafe-eval`) · cross-origin access off unless `CORS_ORIGIN` is set · sign-in rate limit (`LOGIN_RATE_LIMIT`) · per-IP rate limit on public order placement (`PUBLIC_ORDER_RATE_LIMIT`)
 * Staff deactivation and password resets take effect on the next request (user cache is invalidated on every write)
 * Firestore access is server-side only via the Admin SDK (browser clients never talk to Firestore directly; keep production deny-all rules) · JSON body limits · upload MIME/size filters
 * The Firebase service-account key is **never committed** (`server/secrets/` is git-ignored; on Render it lives only in a secret env var / Secret File) — rotate it in the Firebase Console if it is ever shared
