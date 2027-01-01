@@ -17,6 +17,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const cafeDate = require('./cafeDate');
 const { db, bucket } = require('./firebase');
 
 const UPLOAD_DIR = process.env.UPLOAD_DIR || path.join(__dirname, '..', 'uploads');
@@ -63,13 +64,37 @@ function parseSnap(snap) {
 }
 
 const nowISO = () => new Date().toISOString();
-const todayISO = () => new Date().toISOString().slice(0, 10);
 
-/** YYYY-MM-DD part of an ISO/SQLite datetime string (or '' when absent). */
+/**
+ * Today's calendar date in the cafe's timezone ('YYYY-MM-DD').
+ * `toISOString()` is UTC even when the process is pinned to the cafe zone,
+ * so hosts running in UTC used to roll "today" over 5.5 hours early for
+ * India — see src/cafeDate.js.
+ */
+const todayISO = () => cafeDate.localDate();
+
+const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const ZONED_RE = /(?:z|[+-]\d{2}:?\d{2})$/i;
+
+/**
+ * Cafe-local 'YYYY-MM-DD' of a stored timestamp ('' when absent).
+ * Absolute instants (Date objects and ISO strings ending in 'Z' or an
+ * explicit offset) are converted to the cafe's wall clock. Date-only
+ * strings and legacy naive datetimes without a zone marker carry no
+ * absolute instant, so their literal date is returned untouched — that
+ * keeps table reservations ('YYYY-MM-DDTHH:mm' from the admin form) and
+ * attendance days stable.
+ */
 function datePart(v) {
   if (!v) return '';
-  if (v instanceof Date) return v.toISOString().slice(0, 10);
-  return String(v).slice(0, 10);
+  if (v instanceof Date) return cafeDate.localDate(v);
+  const s = String(v);
+  if (DATE_ONLY_RE.test(s)) return s;
+  if (ZONED_RE.test(s)) {
+    const d = toDate(s);
+    if (d) return cafeDate.localDate(d);
+  }
+  return s.slice(0, 10);
 }
 
 /** Parse a stored datetime string ('YYYY-MM-DD HH:MM:SS' or ISO) into a Date. */

@@ -10,6 +10,7 @@ const express = require('express');
 const ExcelJS = require('exceljs');
 const PDFDocument = require('pdfkit');
 const store = require('../store');
+const cafeDate = require('../cafeDate');
 const { requireAuth, requireRole, audit } = require('../auth');
 const { getSettings, money } = require('../util');
 
@@ -17,16 +18,23 @@ const router = express.Router();
 const ah = store.ah;
 const VIEW = ['owner', 'manager', 'cashier'];
 
+/** Report ranges are cafe-local calendar days (see src/cafeDate.js). */
 function periodRange(period, from, to) {
-  const now = new Date();
-  const iso = (d) => d.toISOString().slice(0, 10);
+  const today = store.todayISO();
   switch (period) {
-    case 'daily': return { from: iso(now), to: iso(now), label: 'Today' };
-    case 'weekly': { const s = new Date(now); s.setDate(now.getDate() - 6); return { from: iso(s), to: iso(now), label: 'Last 7 days' }; }
-    case 'monthly': { const s = new Date(now); s.setDate(now.getDate() - 29); return { from: iso(s), to: iso(now), label: 'Last 30 days' }; }
-    case 'yearly': { const s = new Date(now); s.setFullYear(now.getFullYear() - 1); s.setDate(s.getDate() + 1); return { from: iso(s), to: iso(now), label: 'Last 12 months' }; }
-    case 'custom': return { from: from || iso(now), to: to || iso(now), label: `${from} → ${to}` };
-    default: return { from: iso(now), to: iso(now), label: 'Today' };
+    case 'daily': return { from: today, to: today, label: 'Today' };
+    case 'weekly': return { from: cafeDate.addDays(today, -6), to: today, label: 'Last 7 days' };
+    case 'monthly': return { from: cafeDate.addDays(today, -29), to: today, label: 'Last 30 days' };
+    case 'yearly': {
+      // One year back from the local today, plus one day — as before, but
+      // anchored to the cafe's calendar.
+      const d = new Date(`${today}T00:00:00Z`);
+      d.setUTCFullYear(d.getUTCFullYear() - 1);
+      d.setUTCDate(d.getUTCDate() + 1);
+      return { from: d.toISOString().slice(0, 10), to: today, label: 'Last 12 months' };
+    }
+    case 'custom': return { from: from || today, to: to || today, label: `${from} → ${to}` };
+    default: return { from: today, to: today, label: 'Today' };
   }
 }
 
@@ -37,7 +45,8 @@ const inRange = (range, v) => {
 const dayOf = (v) => store.datePart(v);
 const hourOf = (v) => {
   const d = store.toDate(v);
-  return d ? String(d.getUTCHours()).padStart(2, '0') : '';
+  // Cafe-local hour: the UTC hour shifted India's daily breakdown by 5.5h.
+  return d ? String(cafeDate.localHour(d)).padStart(2, '0') : '';
 };
 const monthOf = (v) => store.datePart(v).slice(0, 7);
 
@@ -48,14 +57,9 @@ const monthOf = (v) => store.datePart(v).slice(0, 7);
  * Now each endpoint fetches only its date range (single-field range
  * queries) plus small dimension collections, cached for 60s.
  */
-function dayAfter(dateStr) {
-  const d = new Date(`${dateStr}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + 1);
-  return d.toISOString().slice(0, 10);
-}
-
 async function rangeDocs(collection, field, range) {
-  return store.queryRange(collection, field, range.from, dayAfter(range.to));
+  // Query the ISO UTC bounds of the cafe-local day range.
+  return store.queryRange(collection, field, cafeDate.localDayStart(range.from), cafeDate.localDayEnd(range.to));
 }
 
 const dimCache = new Map();
@@ -101,10 +105,11 @@ function groupBy(rows, keyFn) {
 router.get('/sales', requireAuth, requireRole(...VIEW), ah(async (req, res) => {
   const range = periodRange(req.query.period, req.query.from, req.query.to);
   const todayStr = store.todayISO();
+  const todayBounds = cafeDate.localDayBounds(todayStr);
   const [rangeOrdersAll, payments, todayOrdersAll] = await Promise.all([
     rangeDocs('orders', 'created_at', range),
     rangeDocs('payments', 'created_at', range),
-    store.queryRange('orders', 'created_at', todayStr, dayAfter(todayStr)),
+    store.queryRange('orders', 'created_at', todayBounds.from, todayBounds.to),
   ]);
   const all = { orders: rangeOrdersAll };
   const rows = revenueOrders(all, range);
@@ -319,11 +324,11 @@ router.get('/cancelled', requireAuth, requireRole(...VIEW), ah(async (req, res) 
 
 /** GET /api/reports/inventory — stock value, low stock, purchases. */
 router.get('/inventory', requireAuth, requireRole(...VIEW, 'kitchen'), ah(async (_req, res) => {
-  const since30 = new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString().slice(0, 10);
+  const since30 = cafeDate.addDays(store.todayISO(), -30);
   const [ingredients, suppliers, movements, purchasesList] = await Promise.all([
     cachedList('ingredients'), cachedList('suppliers'),
-    store.queryRange('stock_movements', 'created_at', since30),
-    store.queryRange('purchases', 'purchased_at', since30),
+    store.queryRange('stock_movements', 'created_at', cafeDate.localDayStart(since30)),
+    store.queryRange('purchases', 'purchased_at', cafeDate.localDayStart(since30)),
   ]);
   const all = { ingredients, suppliers, movements, purchases: purchasesList };
   const supById = new Map(all.suppliers.map((s) => [Number(s.id), s]));
