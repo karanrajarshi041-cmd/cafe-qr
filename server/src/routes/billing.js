@@ -6,6 +6,7 @@
 const express = require('express');
 const PDFDocument = require('pdfkit');
 const store = require('../store');
+const cafeDate = require('../cafeDate');
 const unique = require('../unique');
 const { requireAuth, requireRole, audit } = require('../auth');
 const { notify, getSettings, closeSession, refreshTableStatus, money, broadcastOrder } = require('../util');
@@ -66,21 +67,21 @@ const openBillOrderMap = (excludeBillId = null) => billOrderMap(['open', 'partia
 
 /* ------------------------------- Queries ------------------------------- */
 
-function nextDay(dateStr) {
-  const d = new Date(`${dateStr}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + 1);
-  return d.toISOString().slice(0, 10);
-}
-
-/** GET /api/bills/cash-closing?date= — daily cash closing report. */
+/**
+ * GET /api/bills/cash-closing?date= — daily cash closing report.
+ * `date` is a cafe-local calendar day; the day's payments, refunds and
+ * closed bills are queried as ISO UTC bounds of that local day
+ * (see src/cafeDate.js), so an 18:30Z cash payment counts on the local
+ * day it was actually taken, not the UTC one.
+ */
 router.get('/cash-closing', requireAuth, requireRole(...BILLER_ROLES, 'manager'), ah(async (req, res) => {
   const date = req.query.date || store.todayISO();
-  const tomorrow = nextDay(date);
+  const { from, to } = cafeDate.localDayBounds(date);
   // Date-bounded queries instead of listing payments/refunds/bills in full.
   const [payments, refunds, paidBillsAll] = await Promise.all([
-    store.queryRange('payments', 'created_at', date, tomorrow),
-    store.queryRange('refunds', 'created_at', date, tomorrow),
-    store.queryRange('bills', 'closed_at', date, tomorrow),
+    store.queryRange('payments', 'created_at', from, to),
+    store.queryRange('refunds', 'created_at', from, to),
+    store.queryRange('bills', 'closed_at', from, to),
   ]);
   const [openCount, partialCount] = await Promise.all([
     store.countWhere('bills', 'status', 'open'),
@@ -149,7 +150,8 @@ router.get('/', requireAuth, ah(async (req, res) => {
   if (status && status !== 'all') {
     rows = await store.findWhere('bills', 'status', status);
   } else if (from || to) {
-    rows = await store.queryRange('bills', 'created_at', from || null, to ? nextDay(to) : null);
+    // `from`/`to` are cafe-local days; query their ISO UTC bounds.
+    rows = await store.queryRange('bills', 'created_at', from ? cafeDate.localDayStart(from) : null, to ? cafeDate.localDayEnd(to) : null);
   } else {
     rows = await store.queryRange('bills', null, null, null, { orderByField: 'created_at', orderDirection: 'desc', limit: LIST_LIMIT });
   }

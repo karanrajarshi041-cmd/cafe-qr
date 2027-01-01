@@ -11,27 +11,25 @@
  */
 const express = require('express');
 const store = require('../store');
+const cafeDate = require('../cafeDate');
 const { requireAuth } = require('../auth');
 const { unreadCount, getSettings, money, happyHourActive } = require('../util');
 
 const router = express.Router();
 const ah = store.ah;
 
-function nextDay(dateStr) {
-  const d = new Date(`${dateStr}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + 1);
-  return d.toISOString().slice(0, 10);
-}
-
 router.get('/', requireAuth, ah(async (_req, res) => {
+  // All day boundaries are cafe-local (see src/cafeDate.js): "today" is the
+  // cafe's calendar date, and each local day is queried as ISO UTC bounds.
   const today = store.todayISO();
-  const tomorrow = nextDay(today);
-  const since30 = new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString().slice(0, 10);
+  const since30 = cafeDate.addDays(today, -30);
+  const since30Start = cafeDate.localDayStart(since30);
+  const todayBounds = cafeDate.localDayBounds(today);
   const [orders, tables, dishes, bills, payments, ingredients, notifications, attendance, feedback, openCount, partialCount, latestOrders] = await Promise.all([
-    store.queryRange('orders', 'created_at', since30),
+    store.queryRange('orders', 'created_at', since30Start),
     store.list('tables'),
     store.list('dishes'),
-    store.queryRange('bills', 'closed_at', today, tomorrow),
+    store.queryRange('bills', 'closed_at', todayBounds.from, todayBounds.to),
     store.queryRange('payments', null, null, null, { orderByField: 'id', orderDirection: 'desc', limit: 50 }),
     store.list('ingredients'),
     store.findWhereIn('notifications', 'type', ['waiter_request', 'bill_request']),
@@ -83,13 +81,11 @@ router.get('/', requireAuth, ah(async (_req, res) => {
 
   const chart = [];
   for (let i = 13; i >= 0; i--) {
-    const d = new Date();
-    d.setDate(d.getDate() - i);
-    const key = d.toISOString().slice(0, 10);
+    const key = cafeDate.addDays(today, -i);
     const dayOrders = orders.filter((o) => store.datePart(o.created_at) === key);
     chart.push({
       day: key,
-      label: d.toLocaleDateString('en-IN', { weekday: 'short' }),
+      label: cafeDate.weekdayShort(key),
       revenue: money(dayOrders.filter((o) => o.status !== 'cancelled').reduce((s, o) => s + Number(o.total), 0)),
       orders: dayOrders.length,
     });
