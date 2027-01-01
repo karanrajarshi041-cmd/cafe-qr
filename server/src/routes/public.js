@@ -3,6 +3,7 @@
  * The token is required for every call, which prevents unauthorized table identification.
  */
 const express = require('express');
+const rateLimit = require('express-rate-limit');
 const store = require('../store');
 const unique = require('../unique');
 const { notify, broadcastOrder, getOpenSession, findOpenSession, refreshTableStatus, getSettings, happyHourActive, money, getIO } = require('../util');
@@ -120,8 +121,23 @@ router.get('/menu/:token', ah(async (req, res) => {
   });
 }));
 
+/**
+ * Throttle order placement per client IP. Customers in one cafe often share a
+ * single Wi-Fi public IP, so the default is deliberately generous; it only has
+ * to stop scripted floods. Tune with PUBLIC_ORDER_RATE_LIMIT (orders per
+ * window per IP) and PUBLIC_ORDER_RATE_WINDOW_MIN (window in minutes).
+ * Only POST is limited, so order-status polling (GET /orders/:token) is not.
+ */
+const orderLimiter = rateLimit({
+  windowMs: (Number(process.env.PUBLIC_ORDER_RATE_WINDOW_MIN) || 10) * 60 * 1000,
+  limit: Number(process.env.PUBLIC_ORDER_RATE_LIMIT) || 30,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { error: 'Too many orders placed from this network. Please wait a few minutes and try again, or ask the waiter for help.' },
+});
+
 /** POST /api/public/orders — place an order from the table. */
-router.post('/orders', ah(async (req, res) => {
+router.post('/orders', orderLimiter, ah(async (req, res) => {
   const { token, items, customer, type = 'dine_in', notes } = req.body || {};
   const table = await resolveTable(token);
   if (!table) return res.status(404).json({ error: 'Invalid table session' });
