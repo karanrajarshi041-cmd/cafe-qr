@@ -6,6 +6,7 @@ import {
   PackageOpen, MapPin, Info, CircleDot, Send,
 } from 'lucide-react';
 import { api, inr } from '../../api';
+import { lineTotals, cartTotals } from '../../lib/pricing';
 import { getSocket } from '../../socket';
 import { useToast } from '../../store';
 import { cx, Badge, VegMark, EmptyState, Modal } from '../../components/ui';
@@ -120,26 +121,18 @@ export default function CustomerMenu() {
   }, [token, lang, toast]);
 
   /* ------------------------------ cart math ------------------------------ */
+  // Every price the customer sees comes from client/src/lib/pricing.js, which
+  // mirrors POST /api/public/orders: pre-happy-hour unit prices (dish.price /
+  // dish.discount_price), the happy-hour percent applied exactly once at the
+  // cart level, then GST/service charge on the discounted subtotal.
   const cartLines = useMemo(() => cart.map(l => {
     const dish = data?.dishes?.find(d => d.id === l.dish_id);
     if (!dish) return null;
-    let unit = dish.final_price;
-    let sizeName = null;
-    if (l.size) {
-      const s = dish.sizes.find(x => x.name === l.size);
-      if (s) { unit += Number(s.price_delta) || 0; sizeName = l.size; }
-    }
-    const addonTotal = (l.addons || []).reduce((s, a) => s + Number(a.price || 0), 0);
-    const lineTotal = (unit + addonTotal) * l.qty;
-    return { ...l, dish, unit, addonTotal, lineTotal, sizeName };
+    const m = lineTotals(dish, l);
+    return { ...l, dish, unit: m.unit, addonTotal: m.addonTotal, lineTotal: m.lineTotal, sizeName: m.size };
   }).filter(Boolean), [cart, data]);
 
-  const subtotal = cartLines.reduce((s, l) => s + l.lineTotal, 0);
-  const hhDiscount = data?.happy_hour?.active ? Math.round(subtotal * data.happy_hour.percent) / 100 : 0;
-  const taxable = Math.max(0, subtotal - hhDiscount);
-  const gst = data?.cafe?.gst_enabled ? Math.round(taxable * data.cafe.gst_percent) / 100 : 0;
-  const service = data?.cafe?.service_charge_enabled ? Math.round(taxable * data.cafe.service_charge_percent) / 100 : 0;
-  const grand = Math.round((taxable + gst + service) * 100) / 100;
+  const { subtotal, discount: hhDiscount, gst, service, total: grand } = cartTotals(cartLines, data || {});
   const cartCount = cart.reduce((s, l) => s + l.qty, 0);
 
   const addToCart = (dish, opts) => {
@@ -514,9 +507,9 @@ function DishModal({ dish, t, onClose, onAdd, happyHour }) {
   const [addons, setAddons] = useState([]);
   const [notes, setNotes] = useState('');
   const toggleAddon = (a) => setAddons(prev => prev.some(x => x.name === a.name) ? prev.filter(x => x.name !== a.name) : [...prev, a]);
-  const sizeDelta = size ? Number(dish.sizes.find(s => s.name === size)?.price_delta) || 0 : 0;
-  const addonTotal = addons.reduce((s, a) => s + Number(a.price), 0);
-  const lineTotal = (dish.final_price + sizeDelta + addonTotal) * qty;
+  // Same helper the cart sheet uses, so this preview is exactly what the line
+  // will total (and exactly what the server will charge).
+  const lineTotal = lineTotals(dish, { qty, size, addons }).lineTotal;
 
   return (
     <Modal open onClose={onClose} title="" size="md">
